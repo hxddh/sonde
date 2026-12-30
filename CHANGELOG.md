@@ -2,6 +2,52 @@
 
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org).
 
+## [53.0.0] - 2026-12-30
+
+A latency is the store's, wherever it is said, and a large run is read in less than half the time.
+
+### Added
+
+- **A run's notification has two buttons**: Show findings, where there are any, and Run again.
+- **Tables are copied as tables.** The operations copied paste as a table in a document, a mail or a ticket as well as in a spreadsheet, and
+  a block of cells can be dragged over in the tables that are there to be read.
+- JSON: `programMs` beside each kind and row, and `waiting.inFlightMs`: what waited for the program, and what was in flight.
+
+### Changed
+
+- **Breaking: latency and waiting are the store's time everywhere**: tables, percentiles, charts, `--since`, `runs`, `compare`, `check`.
+  What a request waited for the program is said beside it. In 52.0 the parts of the time said so and the tables did not: over 14 ordinary
+  programs, the median "latency" was 79% the program's own. [What moves in the JSON](docs/contract.md).
+- **Breaking: `max-waiting` holds the waiting for the store.** A limit set before has more room now; record the baseline again.
+- **A million requests are analysed in 0.4 of the time**, in the memory they took: each thing is worked out once, and independent parts go at
+  once. What a run says is the same, byte for byte.
+- The index of the runs stays small and is read once a command.
+- Native Shell 0.12.0, and small updates of what sonde builds on.
+
+### Fixed
+
+- **At a terminal, `run` drew its bar of the time without its colours**, and with codes in its place. Every command that draws in colour is tested in
+  a real terminal now.
+- A Python program asleep in `asyncio.sleep` was said to wait for a thread or an event.
+- For contributors: a question of the accuracy page was a near tie; it also holds that the figures of one run agree with each other. The
+  macOS unit and UI tests share a runner. No test writes to your own runs.
+
+### 中文
+
+延迟只算存储的时间，处处一致；大型运行的分析时间不到原来的一半。
+
+- 新增**运行结束的通知带两个按钮**：「查看问题」（有发现时）和「再次运行」。
+- 新增**复制出来就是表格**：复制的操作列表粘进文档、邮件、工单也是表格，粘进电子表格照旧；只读的表格可以拖选一块单元格来复制。
+- 新增 JSON 字段：每个种类和每一行旁的 `programMs`，以及 `waiting.inFlightMs`，分别是等待程序的时间和请求在途的时间。
+- **不兼容变更：延迟和等待在任何地方都只算存储的时间**：表格、分位数、图表、`--since`、`runs`、`compare`、`check`。请求等待程序的部分在旁边单独说明。52.0 只在时间构成里分开，表格里没有：14 个普通程序里，所谓「延迟」的中位数有 79% 其实是程序自己的时间。[JSON 的变化](docs/contract.md)。
+- **不兼容变更：`max-waiting` 限制的是等待存储的时间。** 以前设的限额现在会更宽松，请重新录制基线。
+- 变更：**一百万次请求的分析时间降到原来的 0.4 倍**，内存不变：每样东西只算一次，互不相干的部分同时算。得出的结论逐字节相同。
+- 变更：运行索引保持小巧，每条命令只读一次。
+- 变更：Native Shell 升级到 0.12.0，并更新了几个小依赖。
+- 修复：**在终端里，`run` 画的时间条没有颜色**，还夹着控制码。现在每条会输出颜色的命令都在真实终端里测试。
+- 修复：Python 程序在 `asyncio.sleep` 里睡眠时，被说成在等待线程或事件。
+- 面向贡献者：准确率页有一题的答案过于接近，现已拉开；并新增核对，同一次运行的各处数字必须一致。macOS 的单元测试和界面测试合用一台机器。测试不再写入你自己的运行数据。
+
 ## [52.0.0] - 2026-12-29
 
 Every word is so: a slow program is not called a slow store, and what the recording did not see is said.
