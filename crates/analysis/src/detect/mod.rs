@@ -156,9 +156,8 @@ const CHAINS: &[&[&str]] = &[
 ];
 
 /// What those hold that hold most, in bytes a request
-/// ([`crate::at_once::within`]). They go in this order, those that keep some
-/// of it for the ones after them behind those that keep none, and the
-/// others last.
+/// ([`crate::at_once::within`]), beside the run's writes, which many ask for
+/// and are found first. They go in this order, and the others last.
 const HOLDS: &[(&str, usize)] = &[
     ("piecemeal", 24),
     ("small", 18),
@@ -166,7 +165,7 @@ const HOLDS: &[(&str, usize)] = &[
     ("leftover", 15),
     ("serial", 15),
     ("elsewhere", 14),
-    ("hot", 18),
+    ("hot", 8),
     ("neverread", 12),
     ("rangeagain", 10),
     ("passedover", 9),
@@ -614,6 +613,8 @@ pub(crate) fn observations_at(
         };
         parts.push((turn(names), Box::new(part)));
     }
+    // (13 bytes a request, and kept: none of the detectors' own)
+    let _ = ctx.writes();
     parts.sort_by_key(|((at, _), _)| *at);
     let parts = parts.into_iter().map(|((_, w), p)| (w, p)).collect();
     crate::at_once::within(records.len(), parts);

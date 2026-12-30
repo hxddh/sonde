@@ -49,7 +49,7 @@ slower past what its runs vary by. The run's file: 130 KiB and 133 KiB.
 
 ## Large runs
 
-**A million requests take about 340 MiB of memory** to read and analyse, in 3 to 4 s on four cores (53.0; 9 s before); `show --since` of two, about 500 MiB
+**A million requests take about 340 MiB of memory** to read and analyse, on four cores in half the time of one (53.0, below); `show --since` of two, about 500 MiB
 (it reads one run at a time). Memory grows with the requests: about 350 bytes each (a record's 104 bytes and what
 it shares, its operation's 88, and the analysis's room), so 8 GB holds about twenty million. An imported access log
 took about 700 bytes a request until 39.0 (a million lines peaked at 677 MiB): each record kept its requester in a
@@ -74,11 +74,12 @@ its peak memory (what is measured and about an eighth more), which moves by a fe
 moves with a shared runner: it is said in the job's summary and fails only past several times what it takes.
 
 53.0: each thing is worked out once, and the parts that need nothing of each other go at once, on four threads at most, from ten thousand
-requests on (`crates/analysis/src/at_once.rs`). The same million, `sonde show`, one after another on a container of 4 vCPU: 52.5 s
-and 334 MiB under 52.0, 21.0 s and 332 MiB under 53.0, their text and JSON the same byte for byte. Three things grew faster than
+requests on (`crates/analysis/src/at_once.rs`). The same million, `sonde show`, on a container of 4 vCPU: 52.8 s
+and 347 MiB (its most, the program's own pages included) under 52.0, 25 to 27 s and 350 MiB under 53.0, their text and JSON the same byte for byte. Three things grew faster than
 the run: places by objects (`detect/passed.rs`), folders by requests (`came.rs`), a finding's requests looked up one by one.
-Parts at once would hold a third more memory (437 MiB): glibc keeps what a thread lets go of for that thread, unless told to
-give it back (`crates/heap`).
+Parts at once would hold more memory, in two ways. glibc keeps what a thread lets go of for that thread (437 MiB), unless told to
+give it back (`crates/heap`). And what each part makes adds up (380 MiB): each says what it holds, and waits for room (`at_once::within`);
+with no bound at all it took 23 s.
 
 47.0 also finds where a million requests' keys came from and what data came late, in 373–381 MiB (388–400 before the blocks read at once were bounded; 374 for 46.2 in CI); the Time pane of
 them 317.

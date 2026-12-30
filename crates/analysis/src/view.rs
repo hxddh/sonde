@@ -336,10 +336,10 @@ impl Analysis {
         crate::at_once::parts! { n;
             episodes = crate::episode::episodes(records);
             signals = crate::signals::of_run(records, prices, header);
-        }
-        // (these after those: what the first two make and hold is the most of any step)
-        crate::at_once::parts! { n;
             profile = crate::profile::profile(records, prices);
+        }
+        // (these after those, whose lists together are the most of any step)
+        crate::at_once::parts! { n;
             summary = crate::summary::summarize_run(records, header);
             repeated = crate::why::again(records);
         }

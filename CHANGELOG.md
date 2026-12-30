@@ -4,7 +4,7 @@ All notable changes are listed here. The project follows [Semantic Versioning](h
 
 ## [53.0.0] - 2026-12-30
 
-A latency is the store's, wherever it is said, and a large run is read in less than half the time.
+A latency is the store's, wherever it is said, and a large run is read in half the time.
 
 ### Added
 
@@ -19,7 +19,7 @@ A latency is the store's, wherever it is said, and a large run is read in less t
   What a request waited for the program is said beside it. In 52.0 the parts of the time said so and the tables did not: over 14 ordinary
   programs, the median "latency" was 79% the program's own. [What moves in the JSON](docs/contract.md).
 - **Breaking: `max-waiting` holds the waiting for the store.** A limit set before has more room now; record the baseline again.
-- **A million requests are analysed in 0.4 of the time**, in the memory they took: each thing is worked out once, and independent parts go at
+- **A million requests are analysed in half the time**, in the memory they took: each thing is worked out once, and independent parts go at
   once. What a run says is the same, byte for byte.
 - The index of the runs stays small and is read once a command. With thousands of runs written elsewhere (`-o`), a small one is
   shown in a tenth of the time.
@@ -37,14 +37,14 @@ A latency is the store's, wherever it is said, and a large run is read in less t
 
 ### 中文
 
-延迟只算存储的时间，处处一致；大型运行的分析时间不到原来的一半。
+延迟只算存储的时间，处处一致；大型运行的分析时间减半。
 
 - 新增**运行结束的通知带两个按钮**：「查看问题」（有发现时）和「再次运行」。
 - 新增**复制出来就是表格**：复制的操作列表粘进文档、邮件、工单也是表格，粘进电子表格照旧；只读的表格可以拖选一块单元格来复制。
 - 新增 JSON 字段：每个种类和每一行旁的 `programMs`，以及 `waiting.inFlightMs`，分别是等待程序的时间和请求在途的时间。
 - **不兼容变更：延迟和等待在任何地方都只算存储的时间**：表格、分位数、图表、`--since`、`runs`、`compare`、`check`。请求等待程序的部分在旁边单独说明。52.0 只在时间构成里分开，表格里没有：14 个普通程序里，所谓「延迟」的中位数有 79% 其实是程序自己的时间。[JSON 的变化](docs/contract.md)。
 - **不兼容变更：`max-waiting` 限制的是等待存储的时间。** 以前设的限额现在会更宽松，请重新录制基线。
-- 变更：**一百万次请求的分析时间降到原来的 0.4 倍**，内存不变：每样东西只算一次，互不相干的部分同时算。得出的结论逐字节相同。
+- 变更：**一百万次请求的分析时间减半**，内存不变：每样东西只算一次，互不相干的部分同时算。得出的结论逐字节相同。
 - 变更：运行索引保持小巧，每条命令只读一次。用 `-o` 在别处写过几千次运行时，查看一次小运行的时间降到原来的十分之一。
 - 变更：Native Shell 升级到 0.12.0，并更新了几个小依赖。
 - 修复：**在终端里，`run` 画的时间条没有颜色**，还夹着控制码。现在每条会输出颜色的命令都在真实终端里测试。

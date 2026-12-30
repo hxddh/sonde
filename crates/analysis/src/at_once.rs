@@ -12,7 +12,7 @@ const MOST: usize = 4;
 /// each makes and lets go adds up, and a million requests are to take no
 /// more memory than one part after another did (53.0: 380 MiB without
 /// this, 345 before).
-const ROOM: usize = 22;
+const ROOM: usize = 28;
 
 pub(crate) type Part<'a> = Box<dyn FnOnce() + Send + 'a>;
 
