@@ -12,7 +12,7 @@ scripts/accuracy.py --sonde target/release/sonde            # the figures below;
 ```
 
 <!-- figures -->
-sonde 52.0.0, 272 programs.
+sonde 53.0.0, 272 programs.
 
 | | |
 |---|---|
@@ -125,14 +125,14 @@ sonde 52.0.0, 272 programs.
 
 | Data tool's job | Took | Mended | Saved | Said to save | Between | At 25 ms, said | Took there |
 |---|---|---|---|---|---|---|---|
-| `polars-files` | 0.61 s | 0.49 s | 0.13 s | 0.17 s | 0.11 s to 0.33 s | 3.59 s | 4.02 s |
-| `pandas-files` | 0.94 s | 0.39 s | 0.55 s | 0.66 s | 0.40 s to 1.09 s | 8.83 s | 9.65 s |
-| `delta-commits` | 1.39 s | 0.45 s | 0.94 s | 0.99 s | 0.49 s to 1.56 s | 2.55 s to 13.29 s | 13.13 s |
-| `iceberg-commits` | 2.16 s | 0.97 s | 1.18 s | 1.01 s | 0.65 s to 1.83 s | 4.13 s to 15.66 s | 13.37 s |
-| `lance-versions` | 0.73 s | 0.46 s | 0.27 s | 0.34 s | 0.23 s to 0.61 s | 5.15 s | 5.56 s |
-| `s3fs-exists` | 1.17 s | 0.95 s | 0.22 s | 0.27 s | 0.18 s to 0.50 s | 5.12 s | 5.44 s |
-| `arrow-listed` | 0.56 s | 0.51 s | 0.05 s | 0.07 s | 0.06 s to 0.12 s | 4.02 s | 4.32 s |
-| `zarr-chunks` | 1.61 s | 0.76 s | 0.86 s | 0.78 s | 0.48 s to 1.41 s | 2.75 s to 12.07 s | 2.75 s |
+| `polars-files` | 0.94 s | 0.62 s | 0.31 s | 0.28 s | 0.18 s to 0.54 s | 3.88 s | 4.14 s |
+| `pandas-files` | 1.18 s | 0.53 s | 0.65 s | 0.82 s | 0.49 s to 1.35 s | 9.03 s | 9.97 s |
+| `delta-commits` | 1.93 s | 0.61 s | 1.31 s | 1.31 s | 0.64 s to 2.16 s | 2.97 s to 13.62 s | 13.74 s |
+| `iceberg-commits` | 2.82 s | 1.38 s | 1.43 s | 1.30 s | 0.84 s to 2.33 s | 4.70 s to 16.24 s | 14.34 s |
+| `lance-versions` | 1.05 s | 0.63 s | 0.43 s | 0.52 s | 0.36 s to 0.95 s | 5.44 s | 5.98 s |
+| `s3fs-exists` | 1.40 s | 1.13 s | 0.28 s | 0.27 s | 0.17 s to 0.49 s | 5.34 s | 6.05 s |
+| `arrow-listed` | 0.77 s | 0.66 s | 0.11 s | 0.10 s | 0.07 s to 0.16 s | 4.22 s | 4.75 s |
+| `zarr-chunks` | 2.25 s | 1.00 s | 1.24 s | 1.12 s | 0.76 s to 2.02 s | 3.34 s to 12.62 s | 3.65 s |
 
 | Asked of a program that knows | |
 |---|---|
