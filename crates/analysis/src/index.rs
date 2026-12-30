@@ -7,7 +7,8 @@
 //!
 //! The index is a log: each change is a line appended (under a lock, so the
 //! app and the CLI may write at once), and the last line about a thing is
-//! what holds. When most lines are stale it is written again, compacted.
+//! what holds. A change that changes nothing is not written, and when most of
+//! the file is stale it is written again, compacted.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -181,10 +182,106 @@ fn apply(index: &mut Index, name: &str, change: Change) {
     }
 }
 
-/// An index read: what it holds, and how many lines it took (to know when to compact).
+impl Change {
+    /// Which of the things kept under a name it is of, by a number of its own.
+    fn thing(&self) -> u8 {
+        match self {
+            Change::Counted(_) | Change::NoCounted => 0,
+            Change::Trials(_) | Change::NoTrials => 1,
+            Change::Exit(_) => 2,
+            Change::Title(_) => 3,
+            Change::Relies(_) => 4,
+            Change::Tried(_) => 5,
+            Change::Review(_) => 6,
+            Change::Again(_) => 7,
+            // (all of a run's: `Fill::take`)
+            Change::Gone => OF_A_RUN,
+            Change::Baseline(_) => 9,
+            Change::Findings(_) => 10,
+            Change::Verdicts(_) => 11,
+            Change::Import(_) => 12,
+            Change::Mark(_) => 13,
+            Change::Elsewhere(_) => 14,
+            Change::Recorded(_) => 15,
+        }
+    }
+
+    /// Whether `index` holds it already: nothing to write.
+    fn held(&self, index: &Index, name: &str) -> bool {
+        let f = &index.folder;
+        let e = index.runs.get(name);
+        fn same<T: PartialEq>(now: Option<&T>, v: &T) -> bool {
+            now == Some(v)
+        }
+        match self {
+            Change::Counted(c) => same(e.and_then(|e| e.counted.as_ref()), c),
+            Change::Trials(t) => same(e.and_then(|e| e.trials.as_ref()), t),
+            Change::Exit(x) => same(e.and_then(|e| e.exit.as_ref()), x),
+            Change::NoCounted => e.is_none_or(|e| e.counted.is_none()),
+            Change::NoTrials => e.is_none_or(|e| e.trials.is_none()),
+            Change::Title(t) => {
+                let t = t.as_ref().filter(|t| !t.trim().is_empty());
+                e.and_then(|e| e.title.as_ref()) == t
+            }
+            Change::Relies(v) => same(e.and_then(|e| e.relies.as_ref()), v),
+            Change::Tried(v) => same(e.and_then(|e| e.tried.as_ref()), v),
+            Change::Review(v) => same(e.and_then(|e| e.review.as_ref()), v),
+            Change::Again(ms) => same(e.and_then(|e| e.again_ms.as_ref()), ms),
+            Change::Gone => e.is_none(),
+            Change::Baseline(v) => f.baselines.get(name) == v.as_ref(),
+            Change::Findings(v) => f.findings.get(name) == v.as_ref(),
+            Change::Verdicts(v) => f.verdicts.get(name) == v.as_ref(),
+            Change::Import(v) => f.imports.get(name) == v.as_ref(),
+            Change::Mark(v) => f.marks.get(name) == v.as_ref(),
+            Change::Elsewhere(listed) => f.elsewhere.contains(name) == *listed,
+            Change::Recorded(v) => f.recorded.get(name) == v.as_ref(),
+        }
+    }
+}
+
+/// How many kinds of things a run's entry keeps ([`Change::thing`]).
+const OF_A_RUN: u8 = 8;
+
+/// How full of stale lines an index file is.
+#[derive(Default)]
+struct Fill {
+    lines: usize,
+    bytes: usize,
+    /// The length of the last line about each thing, by the thing's hash:
+    /// what a compacted file holds, about.
+    live: std::collections::HashMap<u64, u32>,
+    live_bytes: usize,
+}
+
+impl Fill {
+    fn take(&mut self, name: &str, change: &Change, len: usize) {
+        use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+        let id = |thing: u8| BuildHasherDefault::<DefaultHasher>::default().hash_one((name, thing));
+        self.lines += 1;
+        self.bytes += len;
+        if let Change::Gone = change {
+            for thing in 0..OF_A_RUN {
+                self.live_bytes -= self.live.remove(&id(thing)).unwrap_or(0) as usize;
+            }
+            return;
+        }
+        let was = self.live.insert(id(change.thing()), len as u32);
+        self.live_bytes = self.live_bytes + len - was.unwrap_or(0) as usize;
+    }
+
+    /// Whether it is mostly stale: worth writing again. By its lines, and by
+    /// its bytes past 64 KiB (53.0: a program's findings, kilobytes a line,
+    /// were 9 MB of a file whose lines were few enough).
+    fn stale(&self) -> bool {
+        (self.lines > 64 && self.lines > 4 * self.live.len())
+            || (self.bytes > 64 << 10 && self.bytes > 2 * self.live_bytes)
+    }
+}
+
+/// An index read: what it holds, and how stale the file is (to know when to compact).
 struct Read {
     stamp: Option<(u64, u64)>,
-    lines: usize,
+    fill: Fill,
     index: Arc<Index>,
     /// Whether the file was there and read (an index of nothing else).
     present: bool,
@@ -194,23 +291,29 @@ struct Read {
 static READ: std::sync::LazyLock<Mutex<std::collections::HashMap<PathBuf, Read>>> =
     std::sync::LazyLock::new(Default::default);
 
-fn parse(bytes: &[u8]) -> (Index, usize) {
+fn parse(bytes: &[u8]) -> (Index, Fill) {
     let mut index = Index::default();
-    let mut lines = 0;
+    let mut fill = Fill::default();
     for l in bytes.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
         // a torn or unknown line is passed over: what it said is counted
         // again (and, unknown, kept by a compaction: not counted to one)
         if let Ok(Line { name, change }) = serde_json::from_slice(l) {
-            lines += 1;
+            fill.take(&name, &change, l.len() + 1);
             apply(&mut index, &name, change);
         }
     }
-    (index, lines)
+    (index, fill)
 }
 
 /// What the index of `dir` holds, read again only when it changed.
 pub fn of(dir: &Path) -> Arc<Index> {
     load(dir).0
+}
+
+/// The folder's own name, whatever way it is said (`.`, a link, a whole
+/// path): one read of its index a process.
+fn named(dir: &Path) -> PathBuf {
+    dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf())
 }
 
 /// [`of`], and whether the file was there and could be read: a folder
@@ -219,21 +322,22 @@ pub fn of(dir: &Path) -> Arc<Index> {
 fn load(dir: &Path) -> (Arc<Index>, bool) {
     let file = dir.join(FILE);
     let stamp = crate::summary::stamp(&file);
+    let dir = named(dir);
     let mut read = READ.lock();
-    if let Some(r) = read.get(dir)
+    if let Some(r) = read.get(&dir)
         && r.stamp == stamp
     {
         return (r.index.clone(), r.present);
     }
     let bytes = std::fs::read(&file);
     let present = bytes.is_ok();
-    let (index, lines) = bytes.map(|b| parse(&b)).unwrap_or_default();
+    let (index, fill) = bytes.map(|b| parse(&b)).unwrap_or_default();
     let index = Arc::new(index);
     read.insert(
-        dir.to_path_buf(),
+        dir,
         Read {
             stamp,
-            lines,
+            fill,
             index: index.clone(),
             present,
         },
@@ -508,18 +612,30 @@ pub fn update<T>(
     // read as it is before the change: the change is then applied to it, not read again
     let now = of(dir);
     let before = crate::summary::stamp(&file);
-    let (changes, out) = f(&now);
-    drop(now);
+    let (mut changes, out) = f(&now);
+    // (two changes of one name in turn: each judged by the one before it)
+    let mut names: Vec<&str> = changes.iter().map(|c| c.0.as_str()).collect();
+    names.sort_unstable();
+    if names.windows(2).all(|w| w[0] != w[1]) {
+        changes.retain(|(name, change)| !change.held(&now, name));
+    }
+    let key = named(dir);
     if changes.is_empty() {
+        // (left stale by an older version, or by many who only read it since)
+        let stale = held.is_some() && READ.lock().get(&key).is_some_and(|r| r.fill.stale());
+        if stale {
+            compact(dir, &now);
+        }
         return Ok(out);
     }
+    drop(now);
     let mut lines = Vec::new();
     // a line a write left torn (a full disk, a crash) is ended first: the
     // change after it is a line of its own, not glued to it and lost
     if ends_open(&file) {
         lines.push(b'\n');
     }
-    let changes_written = changes.len();
+    let mut sizes = Vec::with_capacity(changes.len());
     for (name, change) in &changes {
         let l = serde_json::to_vec(&Line {
             name: name.clone(),
@@ -527,6 +643,7 @@ pub fn update<T>(
         })?;
         lines.extend_from_slice(&l);
         lines.push(b'\n');
+        sizes.push(l.len() + 1);
     }
     let written = reqlog::private::options()
         .append(true)
@@ -535,32 +652,31 @@ pub fn update<T>(
         .and_then(|mut f| f.write_all(&lines));
     let mut read = READ.lock();
     if let Err(e) = written {
-        read.remove(dir);
+        read.remove(&key);
         return Err(e);
     }
     // what this process read is brought up to date, not read again
     let after = crate::summary::stamp(&file);
-    match read.get_mut(dir) {
+    match read.get_mut(&key) {
         Some(r) if r.stamp == before => {
             let index = Arc::make_mut(&mut r.index);
-            for (name, change) in changes {
+            for ((name, change), len) in changes.into_iter().zip(sizes) {
+                r.fill.take(&name, &change, len);
                 apply(index, &name, change);
             }
             r.stamp = after;
             r.present = true;
-            r.lines += changes_written;
-            // mostly stale lines: written again, one line a thing kept
-            let things = kept(&r.index);
+            // mostly stale: written again, one line a thing kept
             // (only under the lock: another process's line written between
             // the read and the rename would be lost)
-            if held.is_some() && r.lines > 64 && r.lines > 4 * things {
+            if held.is_some() && r.fill.stale() {
                 let index = r.index.clone();
                 drop(read);
                 compact(dir, &index);
             }
         }
         _ => {
-            read.remove(dir);
+            read.remove(&key);
         }
     }
     Ok(out)
@@ -569,7 +685,7 @@ pub fn update<T>(
 /// The lines a compacted index holds: one for each thing kept, in the
 /// order [`compact`] writes them.
 fn lines_of(index: &Index) -> Vec<(&str, Change)> {
-    let mut out = Vec::with_capacity(kept(index));
+    let mut out = Vec::new();
     for (name, e) in &index.runs {
         let name = name.as_str();
         if let Some(c) = &e.counted {
@@ -592,6 +708,10 @@ fn lines_of(index: &Index) -> Vec<(&str, Change)> {
         }
         if let Some(v) = &e.review {
             out.push((name, Change::Review(v.clone())));
+        }
+        // (53.0: a compaction let go of it)
+        if let Some(ms) = e.again_ms {
+            out.push((name, Change::Again(ms)));
         }
     }
     let f = &index.folder;
@@ -634,32 +754,6 @@ fn lines_of(index: &Index) -> Vec<(&str, Change)> {
     out
 }
 
-/// How many lines [`lines_of`] makes, counted without making them: what a
-/// compacted index of `index` is as long as.
-fn kept(index: &Index) -> usize {
-    let f = &index.folder;
-    index
-        .runs
-        .values()
-        .map(|e| {
-            usize::from(e.counted.is_some())
-                + usize::from(e.trials.is_some())
-                + usize::from(e.exit.is_some())
-                + usize::from(e.title.is_some())
-                + usize::from(e.relies.is_some())
-                + usize::from(e.tried.is_some())
-                + usize::from(e.review.is_some())
-        })
-        .sum::<usize>()
-        + f.baselines.len()
-        + f.findings.len()
-        + f.verdicts.len()
-        + f.imports.len()
-        + f.marks.len()
-        + f.elsewhere.len()
-        + f.recorded.len()
-}
-
 /// Writes the index again with one line for each thing kept (under the
 /// lock, held by the caller).
 fn compact(dir: &Path, index: &Index) {
@@ -686,8 +780,21 @@ fn compact(dir: &Path, index: &Index) {
             out.push(b'\n');
         }
     }
-    if reqlog::private::replace(&file, &out).is_ok() {
-        READ.lock().remove(dir);
+    let before = crate::summary::stamp(&file);
+    if reqlog::private::replace(&file, &out).is_err() {
+        return;
+    }
+    // what was read of it holds still, and is not read again
+    let mut read = READ.lock();
+    let key = named(dir);
+    match read.get_mut(&key).filter(|r| r.stamp == before) {
+        Some(r) => {
+            r.fill = parse(&out).1;
+            r.stamp = crate::summary::stamp(&file);
+        }
+        None => {
+            read.remove(&key);
+        }
     }
 }
 
@@ -878,6 +985,42 @@ mod tests {
         assert!(recorded_in(dir.path(), &own));
     }
 
+    /// 53.0: an index of 10 MB held nine of one program's findings, written
+    /// whole on each run: past counting, its lines being few enough.
+    #[test]
+    fn a_change_of_nothing_is_not_written_and_stale_kilobytes_are_let_go() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(FILE);
+        let size = || std::fs::metadata(&file).unwrap().len();
+        let findings = |n: usize| {
+            let v = serde_json::json!({ "n": n, "of": "x".repeat(3000) });
+            vec![("etl".to_string(), Change::Findings(Some(v)))]
+        };
+        let a = dir.path().join("a.sonde");
+        set(&a, Change::Again(12.5));
+        update(dir.path(), |_| (findings(0), ())).unwrap();
+        let first = size();
+        for _ in 0..5 {
+            update(dir.path(), |_| (findings(0), ())).unwrap();
+            set(&a, Change::Again(12.5));
+        }
+        assert_eq!(size(), first, "the same again is not written");
+        for n in 1..200 {
+            update(dir.path(), |_| (findings(n), ())).unwrap();
+            assert!(size() < 80 << 10, "{n}: {}", size());
+        }
+        READ.lock().clear();
+        assert_eq!(of(dir.path()).folder.findings["etl"]["n"], 199);
+        assert_eq!(get(&a).again_ms, Some(12.5), "a compaction keeps all of it");
+        // one an older version left so is written again by the next command
+        // that would keep something there, though nothing changed
+        let line = std::fs::read(&file).unwrap();
+        std::fs::write(&file, line.repeat(40)).unwrap();
+        set(&a, Change::Again(12.5));
+        assert!(size() < 8 << 10, "{}", size());
+        assert_eq!(get(&a).again_ms, Some(12.5));
+    }
+
     /// Compacting keeps all a run has (a replay's reliances too), and only
     /// an index mostly of stale lines is compacted: one whose runs each
     /// keep several things is not written again on each change.
@@ -908,7 +1051,7 @@ mod tests {
         .unwrap();
         // 101 lines, each of a thing still kept: nothing to compact
         assert_eq!(lines(), 101);
-        assert_eq!(kept(&of(dir.path())), 101);
+        assert_eq!(lines_of(&of(dir.path())).len(), 101);
         let a = dir.path().join("r0.sonde");
         set(&a, Change::Exit(1));
         assert_eq!(lines(), 102, "written again with one line stale");
@@ -927,7 +1070,7 @@ mod tests {
                 .recorded
                 .contains_key(o.to_string_lossy().as_ref())
         );
-        assert_eq!(lines_of(&index).len(), kept(&index));
+        assert_eq!(lines_of(&index).len(), 101);
     }
 
     #[test]
