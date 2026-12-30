@@ -1507,11 +1507,12 @@ pub(super) async fn run_once(
                 });
                 match said {
                     Some(super::progress::Say::Over(l)) => {
-                        eprint!("\r\x1b[2K{l}");
+                        eprint!("{}{l}", sonde_fmt::erase_line());
                         over = true;
                     }
                     Some(super::progress::Say::Line(l)) => {
-                        eprintln!("{}{l}", if over { "\r\x1b[2K" } else { "" });
+                        let erase = if over { sonde_fmt::erase_line() } else { String::new() };
+                        eprintln!("{erase}{l}");
                         over = false;
                     }
                     None => {}
@@ -1556,7 +1557,7 @@ pub(super) async fn run_once(
         let _ = tokio::task::spawn_blocking(move || h.end()).await;
     }
     if over {
-        eprint!("\r\x1b[2K");
+        eprint!("{}", sonde_fmt::erase_line());
     }
     guard.release();
     if let Some(w) = watch {
