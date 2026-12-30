@@ -253,6 +253,7 @@ pub(crate) struct Ctx<'a> {
     batches: &'a OnceLock<Vec<(usize, Vec<reqlog::Deleted>)>>,
     writes: OnceLock<Writes<'a>>,
     headget: OnceLock<HeadGet>,
+    for_writes: OnceLock<HashSet<u64>>,
     renamed: OnceLock<(Vec<u64>, Vec<u64>)>,
     moved: OnceLock<Vec<(usize, crate::moved::Was)>>,
 }
@@ -408,6 +409,7 @@ impl<'a> Ctx<'a> {
             batches,
             writes: OnceLock::new(),
             headget: OnceLock::new(),
+            for_writes: OnceLock::new(),
             renamed: OnceLock::new(),
             moved: OnceLock::new(),
         }
@@ -498,6 +500,12 @@ impl<'a> Ctx<'a> {
     pub(crate) fn moved(&self) -> &[(usize, crate::moved::Was)] {
         self.moved
             .get_or_init(|| crate::moved::writes(self.records))
+    }
+
+    /// The reads that a write on a condition goes by ([`hot::for_writes`]).
+    pub(crate) fn for_writes(&self) -> &HashSet<u64> {
+        self.for_writes
+            .get_or_init(|| hot::for_writes(self.records))
     }
 
     /// HEAD, then GET of the same object ([`headget::scan`]).

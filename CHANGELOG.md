@@ -29,6 +29,8 @@ A latency is the store's, wherever it is said, and a large run is read in less t
 
 - **At a terminal, `run` drew its bar of the time without its colours**, and with codes in its place. Every command that draws in colour is tested in
   a real terminal now.
+- Writers of one file that each read it, ask with HEAD just before they save, and save on that, were said to read it again and again, or to
+  check it before a read that was another writer's.
 - A Python program asleep in `asyncio.sleep` was said to wait for a thread or an event.
 - For contributors: a question of the accuracy page was a near tie; it also holds that the figures of one run agree with each other. The
   macOS unit and UI tests share a runner. No test writes to your own runs.
@@ -46,6 +48,7 @@ A latency is the store's, wherever it is said, and a large run is read in less t
 - 变更：运行索引保持小巧，每条命令只读一次。用 `-o` 在别处写过几千次运行时，查看一次小运行的时间降到原来的十分之一。
 - 变更：Native Shell 升级到 0.12.0，并更新了几个小依赖。
 - 修复：**在终端里，`run` 画的时间条没有颜色**，还夹着控制码。现在每条会输出颜色的命令都在真实终端里测试。
+- 修复：多个写者各自读取同一文件、保存前再用 HEAD 查看版本并以此为条件写入时，会被说成反复读取同一对象，或把别的写者的读取当成「先查再读」。
 - 修复：Python 程序在 `asyncio.sleep` 里睡眠时，被说成在等待线程或事件。
 - 面向贡献者：准确率页有一题的答案过于接近，现已拉开；并新增核对，同一次运行的各处数字必须一致。macOS 的单元测试和界面测试合用一台机器。测试不再写入你自己的运行数据。
 

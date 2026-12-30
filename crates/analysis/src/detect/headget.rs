@@ -24,6 +24,7 @@ const CHECKS: usize = 3;
 /// `obs.hot` counts a key's HEADs, said after `obs.crawl` ([`headget`]).
 pub(super) fn scan(ctx: &Ctx) -> HeadGet {
     let records = ctx.records;
+    let for_writes = ctx.for_writes();
     // HEAD, then GET of the same object: the GET's answer has the HEAD's.
     // Found before a key's HEADs asked again (`obs.hot`), which leaves the
     // HEADs paired here to this finding: each HEAD saved once
@@ -46,7 +47,8 @@ pub(super) fn scan(ctx: &Ctx) -> HeadGet {
                 continue;
             };
             match r.kind.as_str() {
-                "HeadObject" if !r.is_error() => {
+                // (asked for the ETag a write then goes by, not before a read)
+                "HeadObject" if !r.is_error() && !for_writes.contains(&r.id) => {
                     if let Some(before) = headed.insert((b, k), r) {
                         let of = earlier.entry((b, k)).or_default();
                         // (a key polled a million times is not held)
