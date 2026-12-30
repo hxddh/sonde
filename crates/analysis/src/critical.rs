@@ -70,7 +70,8 @@ fn path(records: &[Record]) -> Vec<u32> {
     // answered no later than it was sent
     let of = |i: u32| &records[i as usize];
     let mut by_end: Vec<u32> = (0..records.len() as u32).collect();
-    by_end.sort_by_cached_key(|&i| (end_us(of(i)), start_us(of(i))));
+    // (nearly in order already: no key a request is kept beside)
+    by_end.sort_by_key(|&i| (end_us(of(i)), start_us(of(i))));
     // (kept at the list's own end, past what is still looked at: of a
     // million requests, no second list)
     let mut at = by_end.len();

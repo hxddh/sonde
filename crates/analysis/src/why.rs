@@ -1204,7 +1204,7 @@ pub(crate) fn why(
     let (from, start, to) = span(records, header, vitals);
     // (what does not hang on another step's, the longest first)
     crate::at_once::parts! { records.len();
-        origins = crate::origins::origins(records, start);
+        origins [20] = crate::origins::origins(records, start);
         laid = {
             let gaps = gaps(records, from, to);
             let walked = Walked::of(&gaps, vitals, from, to);
@@ -1241,9 +1241,9 @@ pub(crate) fn why(
             (whole, paths, went, own, lines, timeline)
         };
         order = crate::order::order(records, chains, by_id);
-        data = crate::used::used(records);
+        data [6] = crate::used::used(records);
         batches = crate::detect::batch_deletes(records);
-        kind_at = {
+        kind_at [8] = {
             let mut kind_at = vec![-1; records.len()];
             for (e, kind) in episodes.iter().zip(&kind_of) {
                 for r in e.records.iter().filter_map(|id| by_id.get(id)) {
@@ -1255,20 +1255,20 @@ pub(crate) fn why(
             }
             kind_at
         };
-        over = crate::over::over(records);
+        over [5] = crate::over::over(records);
         aftermath = crate::aftermath::aftermath(records, header.program_exit);
     }
     let (whole, paths, went, own, lines, timeline) = laid;
     let wall_ms = (to - from) as f64 / 1000.0;
     crate::at_once::parts! { records.len();
-        rests = crate::premises::rests(records, &batches);
-        folders = crate::came::came(records, &batches);
-        lineage = crate::lineage::lineage(records, &batches, start);
+        rests [6] = crate::premises::rests(records, &batches);
+        folders [13] = crate::came::came(records, &batches);
+        lineage [14] = crate::lineage::lineage(records, &batches, start);
         taken = crate::taken::taken(records, &batches);
-        publishing = crate::publish::publishing(records, start);
-        history = crate::history::history(records, start);
+        publishing [6] = crate::publish::publishing(records, start);
+        history [6] = crate::history::history(records, start);
         retries = crate::retried::retried(records, &kinds, &kind_at, prices, wall_ms);
-        critical = crate::critical::critical(records, &kinds, &kind_at, (from, start, to));
+        critical [8] = crate::critical::critical(records, &kinds, &kind_at, (from, start, to));
     }
     let premises = crate::premises::premises(records, rests, &folders, start);
     let came = crate::came::told(records, folders, start);

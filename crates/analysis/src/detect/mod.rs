@@ -155,8 +155,33 @@ const CHAINS: &[&[&str]] = &[
     &["piecemeal", "staleround", "rmw"],
 ];
 
-/// Those that take a second or more of a million requests.
-const LONGEST: &[&str] = &["hot", "neverread", "smallreads", "passedover"];
+/// What those hold that hold most, in bytes a request
+/// ([`crate::at_once::within`]). They go in this order, those that keep some
+/// of it for the ones after them behind those that keep none, and the
+/// others last.
+const HOLDS: &[(&str, usize)] = &[
+    ("piecemeal", 24),
+    ("small", 18),
+    ("stoppedatgap", 18),
+    ("leftover", 15),
+    ("serial", 15),
+    ("elsewhere", 14),
+    ("hot", 18),
+    ("neverread", 12),
+    ("rangeagain", 10),
+    ("passedover", 9),
+    ("prefixrate", 9),
+    ("storedasked", 9),
+    ("smallreads", 2),
+];
+
+/// When the detectors `names`, one after another, have their turn, and what
+/// they hold: a little, where none is of [`HOLDS`].
+fn turn(names: &[&str]) -> (usize, usize) {
+    (HOLDS.iter().enumerate())
+        .find(|(_, (n, _))| names.contains(n))
+        .map_or((HOLDS.len(), 2), |(at, (_, w))| (at, *w))
+}
 
 /// The detectors that say nothing where another finding says how it came to
 /// be, or says it better: each with those.
@@ -553,29 +578,24 @@ pub(crate) fn observations_at(
     // ([`Claims`]) one after another among them
     let mut chains: Vec<Vec<(Detect, &mut Vec<Observation>)>> =
         CHAINS.iter().map(|_| Vec::new()).collect();
-    // (the longest of a large run first: one begun last is waited for alone)
-    let (mut parts, mut first): (Vec<crate::at_once::Part>, Vec<crate::at_once::Part>) =
-        Default::default();
+    let mut parts: Vec<((usize, usize), crate::at_once::Part)> = Vec::new();
     let (ctx_of, table) = (&ctx, &claims.table);
     for ((name, detect), out) in rest.iter().zip(of_rest) {
         if let Some(c) = CHAINS.iter().position(|c| c.contains(name)) {
             chains[c].push((*detect, out));
             continue;
         }
-        let of = match LONGEST.contains(name) {
-            true => &mut first,
-            false => &mut parts,
-        };
-        of.push(Box::new(move || {
+        let part = move || {
             let mut claims = Claims {
                 table: table.clone(),
                 ..Default::default()
             };
             detect(ctx_of, &mut claims, out);
-        }));
+        };
+        parts.push((turn(&[name]), Box::new(part)));
     }
-    for chain in chains {
-        parts.push(Box::new(move || {
+    for (names, chain) in CHAINS.iter().zip(chains) {
+        let part = move || {
             let mut claims = Claims {
                 table: table.clone(),
                 ..Default::default()
@@ -583,11 +603,12 @@ pub(crate) fn observations_at(
             for (detect, out) in chain {
                 detect(ctx_of, &mut claims, out);
             }
-        }));
+        };
+        parts.push((turn(names), Box::new(part)));
     }
-    first.append(&mut parts);
-    drop(parts);
-    crate::at_once::all(records.len(), first);
+    parts.sort_by_key(|((at, _), _)| *at);
+    let parts = parts.into_iter().map(|((_, w), p)| (w, p)).collect();
+    crate::at_once::within(records.len(), parts);
     let mut out = Vec::new();
     for ((name, _), mut found) in DETECTORS.iter().zip(found) {
         let by = SAID_BY.iter().find(|(n, _)| n == name).map(|(_, by)| by);
@@ -903,7 +924,7 @@ mod tests {
     fn detectors_at_once_leave_nothing_to_each_other_but_in_a_chain() {
         let at = |n: &str| DETECTORS.iter().position(|(m, _)| *m == n);
         for n in (CHAINS.iter().flat_map(|c| c.iter()))
-            .chain(LONGEST)
+            .chain(HOLDS.iter().map(|(n, _)| n))
             .chain(SAID_BY.iter().map(|(n, _)| n))
         {
             assert!(at(n).is_some_and(|i| i >= TABLES), "{n}");
