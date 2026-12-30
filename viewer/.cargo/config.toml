@@ -1,0 +1,4 @@
+# As app/.cargo/config.toml, which says why: the same profile, so the viewer's tests take the app's build of what they share.
+[profile.dev.package."*"]
+opt-level = 3
+debug = 0

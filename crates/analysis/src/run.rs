@@ -191,9 +191,7 @@ pub fn read_header(path: &Path) -> Option<RunHeader> {
     {
         return header.clone();
     }
-    let header = Lines::open(path)
-        .ok()
-        .and_then(|mut lines| serde_json::from_slice(lines.line().ok()??).ok());
+    let header = first_line(path).and_then(|line| serde_json::from_slice(&line).ok());
     if let Some(written) = written {
         let mut read = READ.lock();
         if read.len() >= 10_000 {
@@ -202,6 +200,47 @@ pub fn read_header(path: &Path) -> Option<RunHeader> {
         read.insert(path.to_path_buf(), (is.len(), written, header.clone()));
     }
     header
+}
+
+/// The runs at `paths` whose header can be read, each with it, in their
+/// order: of a folder that knows thousands (each run an agent wrote with
+/// `-o` is one), read a part a processor at once.
+pub fn read_headers(paths: Vec<std::path::PathBuf>) -> Vec<(std::path::PathBuf, RunHeader)> {
+    let of = |paths: &[std::path::PathBuf]| -> Vec<_> {
+        let read = |p: &std::path::PathBuf| Some((p.clone(), read_header(p)?));
+        paths.iter().filter_map(read).collect()
+    };
+    const WORTH: usize = 200;
+    let at_once = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
+    if paths.len() < WORTH || at_once == 1 {
+        return of(&paths);
+    }
+    std::thread::scope(|s| {
+        let parts: Vec<_> = paths
+            .chunks(paths.len().div_ceil(at_once))
+            .map(|part| s.spawn(|| of(part)))
+            .collect();
+        parts
+            .into_iter()
+            .flat_map(|p| p.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+            .collect()
+    })
+}
+
+/// A run's first line alone: no more of the file is read, or decompressed,
+/// than a block (a run's own reader, [`Lines`], takes a megabyte at once).
+fn first_line(path: &Path) -> Option<Vec<u8>> {
+    let mut file = BufReader::with_capacity(4 << 10, File::open(path).ok()?);
+    let gz = file.fill_buf().ok()?.starts_with(&[0x1f, 0x8b]);
+    let mut line = Vec::new();
+    // (what an unreadable end leaves is judged by whether it parses)
+    let _ = if gz {
+        let whole = flate2::bufread::MultiGzDecoder::new(file);
+        BufReader::with_capacity(4 << 10, whole).read_until(b'\n', &mut line)
+    } else {
+        file.read_until(b'\n', &mut line)
+    };
+    Some(line)
 }
 
 /// A run's first line as it is written (what tells one recording from

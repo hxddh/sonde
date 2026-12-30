@@ -1040,11 +1040,14 @@ pub fn runs_upto(
     created: chrono::DateTime<chrono::Utc>,
 ) -> Vec<std::path::PathBuf> {
     let at = upto.canonicalize().ok();
+    let listed = crate::index::runs(dir)
+        .into_iter()
+        .map(|(p, _)| p)
+        .collect();
     let mut found: Vec<(chrono::DateTime<chrono::Utc>, std::path::PathBuf)> =
-        crate::index::runs(dir)
+        crate::run::read_headers(listed)
             .into_iter()
-            .filter_map(|(p, _)| {
-                let h = crate::run::read_header(&p)?;
+            .filter_map(|(p, h)| {
                 (key_of(&h).as_deref() == Some(key)
                     && h.created <= created
                     && p.canonicalize().ok() != at)

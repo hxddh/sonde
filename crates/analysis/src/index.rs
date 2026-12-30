@@ -610,13 +610,15 @@ pub fn update<T>(
     let held = lock(dir);
     let file = dir.join(FILE);
     // read as it is before the change: the change is then applied to it, not read again
-    let now = of(dir);
+    let (now, present) = load(dir);
     let before = crate::summary::stamp(&file);
     let (mut changes, out) = f(&now);
     // (two changes of one name in turn: each judged by the one before it)
     let mut names: Vec<&str> = changes.iter().map(|c| c.0.as_str()).collect();
     names.sort_unstable();
-    if names.windows(2).all(|w| w[0] != w[1]) {
+    // (a folder with no index yet gets one whatever is said: its being there
+    // is what says that the files in it are no imports, `recorded_in`)
+    if present && names.windows(2).all(|w| w[0] != w[1]) {
         changes.retain(|(name, change)| !change.held(&now, name));
     }
     let key = named(dir);
