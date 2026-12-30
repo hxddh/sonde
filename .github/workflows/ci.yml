@@ -121,14 +121,14 @@ jobs:
         run: python3 scripts/gen-probe-docs.py --check
 
   unit-desktops:
-    # macOS's and Windows': main's pushes, the nightly and by hand, not a pull request's (their runners are the ones
-    # that queue). They hold a release as Linux's do; on a pull request the `decisive` job takes them as skipped.
+    # Windows': main's pushes, the nightly and by hand, not a pull request's (its runner is one of those that queue;
+    # macOS's are run by `macos`, on the one runner it asks for). They hold a release as Linux's do; on a pull request the
+    # `decisive` job takes them as skipped.
     if: ${{ github.event_name != 'pull_request' }}
     strategy:
-      fail-fast: false
       matrix:
         # (Windows pinned, not -latest: a label that moves to a new image moves Native Shell's build with it unannounced)
-        os: [macos-26, windows-2025]
+        os: [windows-2025]
     name: unit (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -515,20 +515,29 @@ jobs:
       - env: { PART: "${{ matrix.part }}" }
         run: read -ra parts <<<"$PART" && scripts/ui-tests.sh "${parts[@]}"
 
-  ui-macos:
-    # the app's tests on macOS: main's pushes, the nightly and by hand, not a pull request's. They hold a release, as
-    # Linux's do: 46.2.0 and 47.0.0 were released while the nightly's were red (D-822).
+  macos:
+    # the unit tests and the app's on macOS, one after the other on one runner (the kind GitHub most often could not
+    # give: a push to main asked for three until 53.0, and any one of them not given held the release): main's
+    # pushes, the nightly and by hand, not a pull request's. They hold a release, as Linux's do: 46.2.0 and 47.0.0
+    # were released while the nightly's were red (D-822).
     if: ${{ github.event_name != 'pull_request' }}
-    name: ui (macos)
+    name: macos (unit, ui)
     runs-on: macos-26
     # (its app is built cold, its cache not kept: above)
-    timeout-minutes: 90
+    timeout-minutes: 120
     defaults: &ui-shell
       run: { shell: bash }
     steps: &ui-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/rust
-      # (no Rust cache: the app is built cold. Its macOS and Windows caches, 2 to 3 GB each and read by the nightly
+      # the unit tests, in a folder of their own: what is kept of it is theirs alone
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: runner.os == 'macOS'
+        with: { shared-key: debug, save-if: "${{ github.ref == 'refs/heads/main' }}", workspaces: ". -> target/unit" }
+      - name: Every member's unit tests, the app's bridge (sonde-nsh) included
+        if: runner.os == 'macOS'
+        run: cargo test --workspace --locked --target-dir target/unit
+      # (no Rust cache of the app: it is built cold. Its macOS and Windows caches, 2 to 3 GB each and read by the nightly
       # alone, evicted the Linux ones pull requests read: the top of this file. nsh is kept: .github/actions/nsh)
       - uses: ./.github/actions/nsh
       # (its build, 27 of its 45 minutes, is one; its tests, 18, two lanes side by side: 49.0)
@@ -703,9 +712,9 @@ jobs:
     # What holds a release, said here and nowhere else: the jobs it needs (scripts/decisive-jobs.py reads them for
     # scripts/release-wait.sh, which takes main's run of a commit once this job is green, its other jobs at work or
     # not). It ends once every job it needs has, and is green only when each is green, or skipped on a pull request
-    # by design (unit-desktops, ui-macos, timed and ui-perf run on main's pushes, the nightly and by hand). A job not named here informs. A
+    # by design (unit-desktops, macos, timed and ui-perf run on main's pushes, the nightly and by hand). A job not named here informs. A
     # matrix's every row is needed: `ui` is its three parts.
-    needs: [lint, msrv, unit, unit-desktops, fixes, budgets, timed, ui-perf, supply, action, integration, accuracy, record, ui, ui-macos, viewer, build]
+    needs: [lint, msrv, unit, unit-desktops, fixes, budgets, timed, ui-perf, supply, action, integration, accuracy, record, ui, macos, viewer, build]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5

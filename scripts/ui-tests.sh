@@ -10,7 +10,7 @@
 #             (`layout:min`, `layout:wide`: the variants whose name starts so)
 #   viewer    the web viewer's (viewer/tests/viewer.test.tsx)
 # With UI_LANES=2 and no part named, desktop first (it builds), then `screens
-# run` beside `layout viewer`: ui (macos)'s, one runner that builds cold.
+# run` beside `layout viewer`: `macos`'s, one runner that builds cold.
 # `ui-tests.sh perf` runs the performance tests alone (100,000 rows loaded and
 # scrolled; a run of 100,000 operations opened and scrolled; startup, and a still
 # Time pane's work; CI's nightly run).

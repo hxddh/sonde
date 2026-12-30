@@ -157,11 +157,12 @@ def a_body_made_as_it_goes():
 
 
 def an_answer_taken_slowly():
-    # (large enough that no buffer between the two holds much of it)
+    # (large enough that no buffer between the two holds much of it; and worked on for longer than a slow machine's
+    # store takes over it, so that which of the two took more is no near thing: at 15 ms a piece it was, 53.0)
     timed("seed", lambda: s3.put_object(Bucket=B, Key="known/big", Body=b"x" * (64 << 20)))
     began = time.perf_counter()
     for piece in s3.get_object(Bucket=B, Key="known/big")["Body"].iter_chunks(1 << 20):
-        timed("working", lambda: work(15))
+        timed("working", lambda: work(40))
     truth["store"] = (time.perf_counter() - began) * 1000 - truth["working"]
 
 

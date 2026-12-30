@@ -6,7 +6,7 @@
 The decisive set is said once, in ci.yml: the `needs` of its `decisive` job
 (and that job itself). This prints one line per job key, a tab, then an
 extended regex (bash's `=~`) that the names GitHub gives that job's runs
-match: `unit (macos-26)` for a matrix's, `build / linux-x86_64` for a
+match: `unit (windows-2025)` for a matrix's, `build / linux-x86_64` for a
 reusable workflow's. scripts/release-wait.sh reads it; nothing else lists
 decisive jobs.
 """
