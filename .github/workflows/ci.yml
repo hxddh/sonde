@@ -523,8 +523,9 @@ jobs:
     if: ${{ github.event_name != 'pull_request' }}
     name: macos (unit, ui)
     runs-on: macos-26
-    # (its app is built cold, its cache not kept: above)
-    timeout-minutes: 120
+    # (its app is built cold, its cache not kept: above; and the first run of a new Native Shell builds that too, 40
+    # minutes of it, which one of 120 had no room for)
+    timeout-minutes: 180
     defaults: &ui-shell
       run: { shell: bash }
     steps: &ui-steps
@@ -550,7 +551,7 @@ jobs:
     if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
     name: ui (windows)
     runs-on: windows-2025
-    timeout-minutes: 90
+    timeout-minutes: 140
     # (Git's bash, as the tour's job)
     defaults: *ui-shell
     steps: *ui-steps
