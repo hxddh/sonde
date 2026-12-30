@@ -467,9 +467,17 @@ pub const RETRY_WINDOW_US: i64 = 60_000_000;
 /// Under this a steady wait is an SDK's fixed backoff, not a program's poll.
 const POLL_MIN_US: i64 = 200_000;
 
-/// A request's time as it is taken everywhere here: never negative, never
+/// How long the store took over a request, as every table, chart and percentile
+/// takes it: its time ([`whole_ms`]) less what of it waited for the program
+/// ([`crate::profile::program_share`]; 53.0: a body the program was slow to
+/// send was the store's latency).
+pub fn took_ms(r: &Record) -> f64 {
+    whole_ms(r) * (1.0 - crate::profile::program_share(r))
+}
+
+/// A request's own time, start to end: never negative, never
 /// past a day ([`reqlog::MAX_LATENCY_MS`]), as its span on the timeline is.
-pub(crate) fn took_ms(r: &Record) -> f64 {
+pub(crate) fn whole_ms(r: &Record) -> f64 {
     if r.latency_ms.is_finite() {
         r.latency_ms.clamp(0.0, reqlog::MAX_LATENCY_MS)
     } else {
@@ -912,16 +920,16 @@ pub fn signals_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
         .iter()
         .zip(&followed)
         .filter(|(_, f)| **f)
-        .map(|(r, _)| took_ms(r))
+        .map(|(r, _)| whole_ms(r))
         .sum();
 
     for (at, r) in records.iter().enumerate() {
         let Some(tl) = &tl else { break };
         let i = tl.bin_of(r);
         let s = start_us(r);
-        let latency_ms = took_ms(r);
+        let (latency_ms, at_store_ms) = (whole_ms(r), took_ms(r));
         n[i] += 1.0;
-        took[filled[i]] = latency_ms;
+        took[filled[i]] = at_store_ms;
         filled[i] += 1;
 
         let (u, d) = (
@@ -986,13 +994,21 @@ pub fn signals_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
                 0.0
             };
             let whole = latency_ms.max(fb);
-            let of = |ms: f32, most: f64| if ms > 0.0 { (ms as f64).min(most) } else { 0.0 };
+            // (none of a failure's: [`crate::profile::program_share`])
+            let waited = crate::profile::program_share(r) > 0.0;
+            let of = |ms: f32, most: f64| {
+                if waited && ms > 0.0 {
+                    (ms as f64).min(most)
+                } else {
+                    0.0
+                }
+            };
             let (sending, taking) = (of(r.waited.sending, fb), of(r.waited.taking, whole - fb));
             op.first_byte.push(fb - sending);
             op.rest.push(whole - fb - taking);
             op.program.push(sending + taking);
             fb_sum += fb - sending;
-            fb_of += whole;
+            fb_of += whole - sending - taking;
         }
 
         // a transfer: the body the operation is about, when it arrived whole
@@ -1002,10 +1018,10 @@ pub fn signals_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
             _ => None.into(),
         };
         if let Some(b) = body.get().filter(|b| *b >= TRANSFER_MIN)
-            && latency_ms > 0.0
+            && at_store_ms > 0.0
             && !r.is_error()
         {
-            let rate = b as f64 / MIB / (latency_ms / 1000.0);
+            let rate = b as f64 / MIB / (at_store_ms / 1000.0);
             moved
                 .entry((r.kind.as_str(), size_bucket(b)))
                 .or_default()

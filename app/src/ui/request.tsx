@@ -9,6 +9,7 @@ import { clock, count, duration } from "../format";
 import { t } from "../i18n";
 import { api } from "../native";
 import { copy } from "../store";
+import { tookMs } from "../signals";
 import type { Attempt, KeyRequest, RequestContext, RequestRecord } from "../types";
 import { Icon } from "./icon";
 import { Button, Card, Disclosure, Heading, ICON, ListRow, Muted, Pressable, SELECTED, WIDTH, TEXT } from "./kit";
@@ -173,7 +174,7 @@ function KeyHistory(props: { path: string; bucket: string; keyName: string; at: 
                 trailing={
                   // its time, then (another request than the one shown) the chevron, at the row's end
                   <>
-                    <Text class={`shrink-0 tabular-nums ${TEXT.note}`}>{duration(x().latencyMs)}</Text>
+                    <Text class={`shrink-0 tabular-nums ${TEXT.note}`}>{duration(tookMs(x()))}</Text>
                     {/* (the one shown keeps the chevron's room, so the times stand in one column) */}
                     <View class={x().id === props.at ? "opacity-0" : ""}>
                       <Icon name="chevron-right" size={ICON.small} />

@@ -252,6 +252,14 @@ Within a major:
     `limit.kind` is `program` for more runs. A recording made before 52.0 does not tell them apart, and reads as it did.
   - `obs.copied` is said of fewer runs: of objects that hold the same by chance, no more. `elsewhere` is new.
   - `-o` into a folder that is not there exits 64; it exited 70.
+- **53.0**:
+  - A request's latency, and the waiting, are the store's time wherever sonde says them: the time a request waited for the program (its
+    body, its taking of the answer) is in neither. In 52.0 the time's parts said so, and the tables, percentiles, `--since`, `runs`,
+    `compare` and `check` did not. `waitingMs`, `waitedMs`, `share`, `p50Ms`…`maxMs`, `slowMs` and `tail.ms` are less for a program that is
+    slow to send or to take; `programMs` beside them says what is left out, and `waiting.inFlightMs` is what `waitingMs` was.
+  - **`max-waiting` holds the waiting for the store**: a limit set for an older version is met with more room. The same limit and a baseline
+    recorded before 52.0 compare the store and the program's part with the store alone: record the baseline again.
+  - A request's own record (`latencyMs`, in a recording and with `--requests`) is its whole time, as it was, `sendingMs` and `takingMs` in it.
 
 A major is released when something here has to break, and not otherwise held back or saved up: what breaks is said
 above.

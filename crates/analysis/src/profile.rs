@@ -132,7 +132,7 @@ pub struct Group {
     /// GET or HEAD answered 404.
     pub missed: bool,
     pub requests: usize,
-    /// Wall-clock time with one of them in flight.
+    /// Wall-clock time with one of them at the store.
     pub waiting_ms: f64,
     /// Their latencies added up.
     pub sum_ms: f64,
@@ -142,6 +142,9 @@ pub struct Group {
     pub waited_ms: f64,
     /// `waited_ms` over the run's waiting (the kinds add up to 1).
     pub share: f64,
+    /// Of their time in flight, what they waited for the program, split as
+    /// `waited_ms` is: not in it, nor in any latency here.
+    pub program_ms: f64,
     pub p50_ms: f64,
     pub p95_ms: f64,
     pub p99_ms: f64,
@@ -440,8 +443,11 @@ pub struct Profile {
     pub start_ms: f64,
     /// From the first request's start to the last one's end.
     pub wall_ms: f64,
-    /// Time with a request in flight.
+    /// The program's waiting for the store: the time with a request in
+    /// flight, less what of it the requests waited for the program.
     pub waiting_ms: f64,
+    /// Time with a request in flight.
+    pub in_flight_ms: f64,
     pub peak_in_flight: usize,
     pub peak_at_ms: f64,
     /// Requests in flight on average while any was.
@@ -1146,8 +1152,8 @@ pub(crate) fn end_us(r: &Record) -> i64 {
 }
 
 /// The time with a request in flight, in ms.
-pub fn waiting_ms(records: &[Record]) -> f64 {
-    waiting_ms_of(records.iter())
+pub fn in_flight_ms(records: &[Record]) -> f64 {
+    in_flight_ms_of(records.iter())
 }
 
 /// Of the waiting, the part in which a request waited for the program and not
@@ -1158,9 +1164,15 @@ pub(crate) fn program_in_ms<'a>(of: impl Iterator<Item = (&'a Record, &'a f64)>)
     of.map(|(r, w)| w * program_share(r)).sum()
 }
 
-/// Of a request's own time, the part it waited for the program (0 to 1).
-pub(crate) fn program_share(r: &Record) -> f64 {
-    match r.latency_ms > 0.0 {
+/// Of a request's own time, the part it waited for the program (0 to 1):
+/// none of one that failed, or that sonde answered in the store's place
+/// (its time is the failure's, sonde's).
+pub fn program_share(r: &Record) -> f64 {
+    // (most requests of most runs: nothing more to look at)
+    if r.waited == Default::default() {
+        return 0.0;
+    }
+    match r.latency_ms > 0.0 && r.rare().injected.is_none() && !crate::summary::is_failure(r) {
         true => (r.split().program / r.latency_ms).clamp(0.0, 1.0),
         false => 0.0,
     }
@@ -1183,14 +1195,14 @@ pub(crate) fn at_store_us(r: &Record) -> (i64, i64) {
     (from, (e - us(r.waited.taking)).max(from))
 }
 
-/// [`waiting_ms`] of any records, wherever they are kept.
-pub fn waiting_ms_of<'a>(records: impl Iterator<Item = &'a Record>) -> f64 {
+/// [`in_flight_ms`] of any records, wherever they are kept.
+pub fn in_flight_ms_of<'a>(records: impl Iterator<Item = &'a Record>) -> f64 {
     union_us(records.map(|r| (start_us(r), end_us(r))).collect()) as f64 / 1000.0
 }
 
-/// Each request's part of the waiting, in ms, by its place in `records`:
+/// Each request's part of the time with one in flight, in ms, by its place in `records`:
 /// every moment with requests in flight split evenly among them. The parts
-/// add up to [`waiting_ms`], and the parts of some requests are the time a
+/// add up to [`in_flight_ms`], and the parts of some requests are the time a
 /// run saves without them: their summed time, divided by how many requests
 /// were in flight beside them (docs/cli.md#findings). Alone (one at a time), a request's
 /// part is its own time; one of eight at once, an eighth of it.
@@ -1242,41 +1254,51 @@ pub fn waits_ms(records: &[Record]) -> Vec<f64> {
     out
 }
 
-/// Each kind's part of the waiting, in microseconds: every stretch of time
-/// split evenly among the requests in flight then, so that requests at once
-/// count once and the kinds add up to the time with a request in flight.
-pub(crate) fn waited_us<K: Ord + Clone>(by: &BTreeMap<K, Vec<&Record>>) -> BTreeMap<K, f64> {
+/// Each kind's part of the waiting for the store, in microseconds: every
+/// stretch of time split evenly among the requests in flight then, so that
+/// requests at once count once, less what each waited for the program
+/// ([`program_share`]): the kinds add up to the run's waiting. With it, that
+/// time each waited for the program, split alike.
+pub(crate) fn waited_us<K: Ord + Clone>(by: &BTreeMap<K, Vec<&Record>>) -> BTreeMap<K, (f64, f64)> {
     let keys: Vec<&K> = by.keys().collect();
+    // (a request's part at the store, in 2^20ths: whole numbers, so that what
+    // is added as it starts is taken off as it ends)
+    const WHOLE: i64 = 1 << 20;
     let mut events: Vec<(i64, i32, u32)> =
         Vec::with_capacity(2 * by.values().map(Vec::len).sum::<usize>());
     for (k, rs) in by.values().enumerate() {
         for r in rs {
             let (s, e) = (start_us(r), end_us(r));
             if e > s {
-                events.push((s, 1, k as u32));
-                events.push((e, -1, k as u32));
+                let at = ((1.0 - program_share(r)) * WHOLE as f64) as i32;
+                // (an end's part is negative; one with none is told by its sign bit)
+                events.push((s, at + 1, k as u32));
+                events.push((e, -(at + 1), k as u32));
             }
         }
     }
     // ends before starts at the same moment
     events.sort_unstable();
-    let mut active = vec![0i64; keys.len()];
+    let (mut active, mut flying) = (vec![0i64; keys.len()], vec![0i64; keys.len()]);
     let mut total = 0i64;
-    let mut out = vec![0f64; keys.len()];
+    let mut out = vec![(0f64, 0f64); keys.len()];
     let mut last = events.first().map(|e| e.0).unwrap_or(0);
     for (t, d, k) in events {
         if total > 0 && t > last {
             let dt = (t - last) as f64;
-            for (i, n) in active.iter().enumerate() {
+            let all = (total * WHOLE) as f64;
+            for (i, n) in flying.iter().enumerate() {
                 if *n > 0 {
-                    out[i] += dt * *n as f64 / total as f64;
+                    out[i].0 += dt * active[i] as f64 / all;
+                    out[i].1 += dt * (n * WHOLE - active[i]) as f64 / all;
                 }
             }
         }
         last = t;
         let k = k as usize;
-        active[k] += d as i64;
-        total += d as i64;
+        active[k] += (d.abs() - 1) as i64 * d.signum() as i64;
+        flying[k] += d.signum() as i64;
+        total += d.signum() as i64;
     }
     keys.into_iter().cloned().zip(out).collect()
 }
@@ -1650,6 +1672,7 @@ pub fn profile_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
         start_ms: 0.0,
         wall_ms: 0.0,
         waiting_ms: 0.0,
+        in_flight_ms: 0.0,
         peak_in_flight: 0,
         peak_at_ms: 0.0,
         mean_in_flight: 0.0,
@@ -1698,14 +1721,17 @@ pub fn profile_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
         by.entry((r.kind.as_str(), is_miss(r))).or_default().push(r);
     }
     let waited = waited_us(&by);
+    // (less what is the program's, not the kinds' parts added up: whole to the
+    // microsecond where nothing waited for the program)
+    let waiting_us = (busy_us as f64 - waited.values().map(|w| w.1).sum::<f64>()).max(0.0);
     let mut groups: Vec<(Group, Vec<&Record>)> = by
         .into_iter()
         .map(|(key, rs)| {
-            let waited_us = waited.get(&key).copied().unwrap_or(0.0);
+            let (waited_us, program_us) = waited.get(&key).copied().unwrap_or_default();
             let (operation, missed) = (key.0.to_string(), key.1);
             let mut lat: Vec<f64> = rs.iter().map(|r| crate::signals::took_ms(r)).collect();
             lat.sort_by(f64::total_cmp);
-            let busy = union_us(rs.iter().map(|r| (start_us(r), end_us(r))).collect());
+            let busy = union_us(rs.iter().map(|r| at_store_us(r)).collect());
             let g = Group {
                 kind: operation,
                 missed,
@@ -1713,7 +1739,8 @@ pub fn profile_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
                 waiting_ms: ms(busy),
                 sum_ms: lat.iter().sum(),
                 waited_ms: waited_us / 1000.0,
-                share: waited_us / busy_us.max(1) as f64,
+                share: waited_us / waiting_us.max(1.0),
+                program_ms: program_us / 1000.0,
                 p50_ms: percentile(&lat, 0.5),
                 p95_ms: percentile(&lat, 0.95),
                 p99_ms: percentile(&lat, 0.99),
@@ -1953,7 +1980,7 @@ pub fn profile_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
     let mut callers: Vec<CallerStat> = by_place
         .into_iter()
         .map(|(place, rs)| CallerStat {
-            waited_ms: place_waited.get(&place).copied().unwrap_or(0.0) / 1000.0,
+            waited_ms: place_waited.get(&place).map_or(0.0, |w| w.0) / 1000.0,
             requests: rs.len(),
             bytes_up: rs.iter().map(|r| r.request_bytes.get().unwrap_or(0)).sum(),
             // (as the run's own: an error's body is no object's)
@@ -2033,7 +2060,7 @@ pub fn profile_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
         })
         .collect();
 
-    let sum_ms: f64 = records.iter().map(crate::signals::took_ms).sum();
+    let sum_ms: f64 = records.iter().map(crate::signals::whole_ms).sum();
     // the distribution, every request in it (not a sample)
     // (the slices' latencies are every request's)
     let mut all = took;
@@ -2069,7 +2096,8 @@ pub fn profile_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
     Profile {
         start_ms: start,
         wall_ms: ms(wall_us),
-        waiting_ms: ms(busy_us),
+        waiting_ms: waiting_us / 1000.0,
+        in_flight_ms: ms(busy_us),
         peak_in_flight: peak,
         peak_at_ms: peak_at,
         mean_in_flight: if busy_us > 0 {
@@ -3722,7 +3750,7 @@ pub fn run_ms(program_ms: Option<f64>, profile: &Profile) -> f64 {
     program_ms
         .filter(|ms| *ms > 0.0)
         .unwrap_or(profile.wall_ms)
-        .max(profile.waiting_ms)
+        .max(profile.in_flight_ms)
 }
 
 pub fn compare_runs(a: &Run, b: &Run) -> RunChange {

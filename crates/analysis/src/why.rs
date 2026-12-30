@@ -331,7 +331,7 @@ pub(crate) fn kinds(
                 e.records
                     .iter()
                     .filter_map(|id| by_id.get(id))
-                    .map(|r| r.latency_ms as f32),
+                    .map(|r| crate::signals::took_ms(r) as f32),
             ),
         }
         k.requests += e.records.len();
@@ -1379,7 +1379,7 @@ pub(crate) fn at_store(
     };
     let wall = r.wall_ms + r.longer_by(&far)?;
     let inside = crate::profile::program_in_ms(r.records.iter().zip(&r.waits));
-    let own = (r.wall_ms - r.profile.waiting_ms + inside).max(0.0);
+    let own = (r.wall_ms - r.profile.in_flight_ms + inside).max(0.0);
     let waiting = (wall - own).max(0.0);
     let peak = r.profile.peak_in_flight.max(1);
     let all: f64 = (0..r.records.len()).map(far).sum();

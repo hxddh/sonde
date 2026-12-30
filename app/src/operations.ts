@@ -7,6 +7,7 @@
 // one `Operations`.
 
 import { batch, computed, signal, untracked } from "nsh";
+import { tookMs } from "./signals";
 import type { Episode, EpisodeQuery, EpisodeRow, RequestRecord, RunView, WholeRun } from "./types";
 
 /** What narrows and orders the operations: a query without its range. */
@@ -130,7 +131,7 @@ export function wholeOperations(view: () => RunView, records?: () => Map<number,
     if (q.latency) {
       const [lo, hi] = q.latency;
       // (by the bucket's upper edge, as view.rs: the first bucket holds 0 ms too, a log's untimed requests)
-      list = list.filter((i) => sent(i, (r) => (lo <= 0 || r.latencyMs > lo) && (hi === null || r.latencyMs <= hi)));
+      list = list.filter((i) => sent(i, (r) => (lo <= 0 || tookMs(r) > lo) && (hi === null || tookMs(r) <= hi)));
     }
     if (q.prefix !== undefined) {
       const rows = (v.profile?.prefixes ?? []).map((x) => x.prefix).filter((x) => x !== "other");

@@ -179,7 +179,7 @@ pub(super) fn serial(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>)
             }
         }
     }
-    let busy = crate::profile::waiting_ms(records).max(1e-9);
+    let busy = crate::profile::in_flight_ms(records).max(1e-9);
     // each loop with the waiting it took and what it takes at once: each
     // level after the one it needs, in waves of the longest ones
     // a loop is known by its file and function, not its line (an edit above

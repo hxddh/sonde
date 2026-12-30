@@ -10,7 +10,7 @@ import { change, clock, count, date, duration, factor, middle, percent, shortKey
 import { lang, t } from "../i18n";
 import { episodeNotes, episodeTitle, observationSaving, observationText, observationWhy, said as saidArg, say } from "../phrases";
 import { Chart, EvidencePicture, evidenceLegend, Legend, stragglersOf, timed, Waterfall } from "./plots";
-import { type SignalId, type SignalTile, signalsOf, signalTiles } from "../signals";
+import { type SignalId, type SignalTile, signalsOf, signalTiles, tookMs } from "../signals";
 import type { Operations } from "../operations";
 import type { Diagnosis, EngineSetting, EpisodeRow, Fix, FindingChange, LogLine, ModelRange, Observation, RecordSummary, RunChange, RunView, SinceLast } from "../types";
 import { Icon } from "./icon";
@@ -1229,7 +1229,7 @@ export function OperationView(props: { episode: EpisodeRow; shared: string[]; ro
   // one request of the operation: its status (a scenario's answer marked), what it was, how long it took
   const request = (r: () => RecordSummary, i: () => number) => (
     <View style={{ height: rowHeight(ROW.twoLine) }}>
-      <ListRow divided first={i() === 0} testID={`op-request-${i()}`} label={`${r().kind} ${r().target}`} onPress={() => props.onRecord(r().id)} class="flex-1 py-0" trailing={<><Text class="text-small tabular-nums text-muted-foreground">{duration(r().latencyMs)}</Text><Icon name="chevron-right" size={ICON.small} /></>}>
+      <ListRow divided first={i() === 0} testID={`op-request-${i()}`} label={`${r().kind} ${r().target}`} onPress={() => props.onRecord(r().id)} class="flex-1 py-0" trailing={<><Text class="text-small tabular-nums text-muted-foreground">{duration(tookMs(r()))}</Text><Icon name="chevron-right" size={ICON.small} /></>}>
         <View class={WIDTH.status}>
           <StatusMark status={r().status} injected={r().injected} failed={r().errorIn2xx} />
         </View>
@@ -1258,7 +1258,7 @@ export function OperationView(props: { episode: EpisodeRow; shared: string[]; ro
     if (!m.size) return "";
     const worst = Math.max(...m.values());
     const slow = props.rows.find((r) => m.get(r.id) === worst);
-    return slow ? t("waterfall.stragglers", { n: m.size, times: factor(worst), ms: duration(slow.latencyMs), median: duration(slow.latencyMs / worst) }) : "";
+    return slow ? t("waterfall.stragglers", { n: m.size, times: factor(worst), ms: duration(tookMs(slow)), median: duration(tookMs(slow) / worst) }) : "";
   };
   return (
     <View class="gap-4" testID="operation-detail">

@@ -1203,8 +1203,10 @@ pub struct RunFigures {
     cost: f64,
     bytes_out: u64,
     latencies: Vec<f64>,
-    /// Disjoint stretches with a request in flight, start to end, in µs.
-    busy: std::collections::BTreeMap<i64, i64>,
+    /// Disjoint stretches with a request in flight, start to end, in µs;
+    /// with each, its requests' own times added up and what of them was at
+    /// the store ([`crate::signals::took_ms`]).
+    busy: std::collections::BTreeMap<i64, (i64, f64, f64)>,
     /// The first request's start and the last one's end.
     span: Option<(i64, i64)>,
 }
@@ -1268,13 +1270,16 @@ impl RunFigures {
             return;
         }
         // the stretches it touches become one with it
-        while let Some((&s, &e)) = self.busy.range(..=end).next_back()
+        let mut whole = crate::signals::whole_ms(r);
+        let mut stored = crate::signals::took_ms(r);
+        while let Some((&s, &(e, w, t))) = self.busy.range(..=end).next_back()
             && e >= start
         {
             self.busy.remove(&s);
             (start, end) = (start.min(s), end.max(e));
+            (whole, stored) = (whole + w, stored + t);
         }
-        self.busy.insert(start, end);
+        self.busy.insert(start, (end, whole, stored));
     }
 
     /// The run so far, as a point (no path, no findings: a budget's limits
@@ -1282,13 +1287,20 @@ impl RunFigures {
     pub fn point(&self) -> RunPoint {
         let mut sorted = self.latencies.clone();
         sorted.sort_by(f64::total_cmp);
-        let busy_us: i64 = self.busy.iter().map(|(s, e)| e - s).sum();
+        // (of requests at once some of which waited for the program, about: the
+        // run's own figure splits each moment among them)
+        let waiting_us: f64 = (self.busy.iter())
+            .map(|(s, (e, whole, stored))| match stored < whole {
+                true => (e - s) as f64 * stored / whole,
+                false => (e - s) as f64,
+            })
+            .sum();
         let wall_us = self.span.map_or(0, |(s, e)| (e - s).max(1));
         RunPoint {
             path: String::new(),
             created: String::new(),
             requests: self.requests,
-            waiting_ms: busy_us as f64 / 1000.0,
+            waiting_ms: waiting_us / 1000.0,
             wall_ms: wall_us as f64 / 1000.0,
             p95_ms: crate::profile::percentile(&sorted, 0.95),
             cost: self.cost,

@@ -808,6 +808,8 @@ export interface ProfileGroup {
   /** The program's waiting that was theirs (each moment split among the requests then in flight). */
   waitedMs: number;
   share: number;
+  /** What they waited for the program, split alike: not in the times here (53.0). */
+  programMs?: number;
   p50Ms: number;
   p95Ms: number;
   maxMs: number;

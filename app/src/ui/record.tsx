@@ -6,6 +6,7 @@ import { type JSX, Text, View } from "nsh";
 import { Editor, type EditorDiagnostic } from "nsh/base";
 import { count, date, duration, transfer } from "../format";
 import { t } from "../i18n";
+import { programsOf, tookMs } from "../signals";
 import type { Header, RequestRecord } from "../types";
 import { Back, Disclosure, ICON, KeyValue, ListRow, Notice, Title, TYPE, TEXT } from "./kit";
 import { Icon } from "./icon";
@@ -112,11 +113,11 @@ export function RecordView(props: { record: RequestRecord; onBack?: () => void; 
     [
       [t("column.time"), recordTime(r().time, props.runStart)],
       [t("common.endpoint"), r().endpoint],
-      [t("requests.latency"), duration(r().latencyMs)],
-      ...(r().firstByteMs != null ? [[t("requests.firstByte"), duration(r().firstByteMs!)] as [string, string]] : []),
-      // (of its time, what was the program's and not the store's)
-      ...((r().sendingMs ?? 0) >= 0.1 ? [[t("requests.sending"), duration(r().sendingMs!)] as [string, string]] : []),
-      ...((r().takingMs ?? 0) >= 0.1 ? [[t("requests.taking"), duration(r().takingMs!)] as [string, string]] : []),
+      [t("requests.latency"), duration(tookMs(r()))],
+      ...(r().firstByteMs != null ? [[t("requests.firstByte"), duration(Math.max(0, r().firstByteMs! - programsOf(r()).sending))] as [string, string]] : []),
+      // (besides the store's time, what was the program's)
+      ...(programsOf(r()).sending >= 0.1 ? [[t("requests.sending"), duration(programsOf(r()).sending)] as [string, string]] : []),
+      ...(programsOf(r()).taking >= 0.1 ? [[t("requests.taking"), duration(programsOf(r()).taking)] as [string, string]] : []),
       ...(r().requester ? [[t("requests.requester"), r().requester!] as [string, string]] : []),
       [t("requests.size"), transfer(r().requestBytes, r().responseBytes)],
       // (sonde's own client counts its retries; a program's request is one

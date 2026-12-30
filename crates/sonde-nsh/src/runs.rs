@@ -1116,11 +1116,7 @@ fn heat_met(
     for (r, slot) in records.iter().zip(&slots) {
         let c = met.entry((*slot as usize, tl.bin_of(r))).or_default();
         // as every figure takes a request's time: never negative, never past a day
-        c.0.push(if r.latency_ms.is_finite() {
-            r.latency_ms.clamp(0.0, reqlog::MAX_LATENCY_MS)
-        } else {
-            0.0
-        });
+        c.0.push(sonde_analysis::signals::took_ms(r));
         c.1 += usize::from(r.is_error() && !sonde_analysis::summary::is_miss(r));
         // the store asking to slow down, not sonde in its place (a trial's injected 503)
         c.2 += usize::from(

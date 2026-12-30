@@ -1690,10 +1690,11 @@ impl<'a> Reckoning<'a> {
     }
 
     /// The time the run saves without these requests: their parts of its
-    /// waiting, in ms.
+    /// waiting for the store, in ms (what they waited for the program is in
+    /// the line's own work: [`crate::why::work`]).
     fn waited<'i>(&self, ids: impl Iterator<Item = &'i u64>) -> f64 {
         ids.filter_map(|id| self.by_id.place(id))
-            .filter_map(|i| self.waits.get(i))
+            .map(|i| self.at_store(i))
             .sum()
     }
 
@@ -1712,6 +1713,14 @@ impl<'a> Reckoning<'a> {
             Some(_) if r.latency_ms > 0.0 => w * r.split().store / r.latency_ms,
             _ => *w,
         }
+    }
+
+    /// Request `i`'s part of the waiting for the store: its part of the time
+    /// in flight, less what it waited for the program.
+    fn at_store(&self, i: usize) -> f64 {
+        self.waits.get(i).map_or(0.0, |w| {
+            w * (1.0 - crate::profile::program_share(&self.records[i]))
+        })
     }
 
     /// [`Reckoning::waited`] of requests whose bytes are read still: their
@@ -2333,9 +2342,7 @@ pub(crate) fn add_work(
             .map(|&i| match bytes_read_still.contains(&r.records[i].id) {
                 true => r.round_trip(i),
                 // (what it waited for the program is in the line's work)
-                false => r.waits.get(i).map_or(0.0, |w| {
-                    w * (1.0 - crate::profile::program_share(&r.records[i]))
-                }),
+                false => r.at_store(i),
             })
             .sum();
         let mut by: HashMap<String, usize> = HashMap::new();
@@ -2684,9 +2691,9 @@ fn what_if_of(r: &Reckoning, findings: &[&Observation], of: usize) -> Option<Wha
             .zip(&r.waits)
             .enumerate()
             .filter(|(_, (m, _))| gone(**m) && **m & TIMED != 0)
-            .map(|(i, (m, w))| match still_read(*m) {
+            .map(|(i, (m, _))| match still_read(*m) {
                 true => r.round_trip(i),
-                false => *w,
+                false => r.at_store(i),
             })
             .sum::<f64>();
     // the run replayed without them: what it is shorter by, the least and the most
@@ -2716,7 +2723,12 @@ fn what_if_of(r: &Reckoning, findings: &[&Observation], of: usize) -> Option<Wha
         if ms <= 0.0 {
             continue;
         }
-        waiting -= ms.min(waiting.max(0.0));
+        // (of the time saved, what was the store's)
+        let place = |id: &u64| r.by_id.place(id);
+        let flown: f64 = (o.timed_ids.iter().filter_map(place))
+            .filter_map(|i| r.waits.get(i))
+            .sum();
+        waiting -= (ms * all / flown.max(1e-9)).min(waiting.max(0.0));
         // (its own range, in the same part)
         if let (Some((low, high)), Some(own)) = (replayed.as_mut(), o.simulated) {
             *low += own.low * ms / o.saves_ms.max(1e-9);

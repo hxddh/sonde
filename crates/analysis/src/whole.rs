@@ -557,10 +557,12 @@ pub(crate) fn whole(
             .entry(set)
             .or_insert_with(|| sonde_proxy::callers::caller(r));
         if let Some(place) = place {
+            let (a, b) = crate::profile::at_store_us(r);
+            let at_store = b - a;
             match waited.get_mut(place) {
-                Some(t) => *t += r.latency_us(),
+                Some(t) => *t += at_store,
                 None => {
-                    waited.insert(place.clone(), r.latency_us());
+                    waited.insert(place.clone(), at_store);
                 }
             }
         }

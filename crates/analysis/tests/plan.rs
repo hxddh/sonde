@@ -320,7 +320,7 @@ fn the_parts_of_the_waiting_add_up_to_it() {
         .collect();
     let parts = sonde_analysis::profile::waits_ms(&rs);
     let sum: f64 = parts.iter().sum();
-    let waiting = sonde_analysis::profile::waiting_ms(&rs);
+    let waiting = sonde_analysis::profile::in_flight_ms(&rs);
     assert!((sum - waiting).abs() < 1e-6, "{sum} of {waiting}");
     assert!(parts.iter().all(|&p| p >= 0.0));
 }

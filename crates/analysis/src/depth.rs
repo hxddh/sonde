@@ -503,7 +503,7 @@ pub(crate) fn limit(
     if records.is_empty() {
         return None;
     }
-    let wall_ms = summary.wall_ms().max(profile.waiting_ms);
+    let wall_ms = summary.wall_ms().max(profile.in_flight_ms);
     let (Some(orders), false, true) = (orders, header.whole_seconds, profile.timed) else {
         let t = p("limit.untimed", &[]);
         let phrases: Vec<Phrase> = std::iter::once(t)
@@ -528,7 +528,7 @@ pub(crate) fn limit(
     };
     // the SDK's backoff between the attempts of one call is the throttle's,
     // or the failure's, not the program's own work
-    let program_ms = (wall_ms - profile.waiting_ms).max(0.0);
+    let program_ms = (wall_ms - profile.in_flight_ms).max(0.0);
     let (backoff_throttled, backoff_failed) = backoff_ms(records);
     let backoff = (backoff_throttled + backoff_failed).min(program_ms);
     let scale = if backoff_throttled + backoff_failed > 0.0 {
@@ -673,11 +673,11 @@ pub(crate) fn limit(
             let mut queued = || {
                 // (a pool's worth of requests after it filled: a few sent all at once wait for no place, 43.0)
                 peak >= 4
-                    && profile.waiting_ms > 0.0
+                    && profile.in_flight_ms > 0.0
                     && began_after_full(records, orders, full) as i64 >= peak
                     && {
                         queued_ms = at_least_ms(records, orders, full);
-                        queued_ms >= queued_share * profile.waiting_ms
+                        queued_ms >= queued_share * profile.in_flight_ms
                     }
             };
             if n >= crate::signals::FEW && profile.mean_in_flight < ONE_AT_A_TIME {
@@ -1020,11 +1020,12 @@ pub struct Tail {
     pub requests: usize,
     /// The fastest of them.
     pub threshold_ms: f64,
-    /// Their time, added up, and its parts.
+    /// Their time at the store, added up, and its parts.
     pub ms: f64,
     pub first_byte_ms: f64,
     pub transfer_ms: f64,
-    /// Waiting for the program: a body to come, an answer to be taken (52.0).
+    /// Besides it, waiting for the program: a body to come, an answer to be
+    /// taken (52.0; in `ms` until 53.0).
     pub program_ms: f64,
     pub failed_ms: f64,
     /// Of requests that went well whose first byte is not recorded.
@@ -1074,7 +1075,7 @@ pub fn tail(records: &[Record], profile: &Profile, timed: bool) -> Option<Tail> 
         // (`took_ms` holds an absurd time down: its parts with it)
         let s = r.split();
         let part = if r.latency_ms > 0.0 {
-            t / r.latency_ms
+            crate::signals::whole_ms(r) / r.latency_ms
         } else {
             0.0
         };
@@ -1103,7 +1104,7 @@ pub fn tail(records: &[Record], profile: &Profile, timed: bool) -> Option<Tail> 
         ],
     )];
     if program > 0.0 && program >= ms * 0.05 {
-        phrases.push(p("tail.program", &[("pct", pct(program))]));
+        phrases.push(p("tail.program", &[("time", time(program))]));
     }
     if unsplit > 0.0 {
         phrases.push(p("tail.unsplit", &[("pct", pct(unsplit))]));
