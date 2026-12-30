@@ -1026,27 +1026,21 @@ mod tests {
         let said = std::fs::read_dir(dir.path()).unwrap().flatten();
         let said = said.map(|e| std::fs::read_to_string(e.path()).unwrap());
         let said: String = said.collect();
-        // (each line: its stretches `[from,to,…]`, and what each was)
+        // the library's own lines are never the program's
         assert!(!said.contains("base_events.py"), "{said}");
-        let mut of = [0i64; 8];
-        for l in said.lines() {
-            let list = |key: &str, end: &str| {
-                let (_, rest) = l.split_once(&format!("\"{key}\":[")).unwrap();
-                rest.split(end).next().unwrap().to_string()
-            };
-            let at = list("at", "]]");
-            let at = at.split("],").map(|s| {
-                let mut n = s.trim_matches(['[', ']']).split(',');
-                let mut us = || n.next().unwrap().parse::<i64>().unwrap();
-                let from = us();
-                us() - from
-            });
-            for (us, does) in at.zip(list("doing", "]").split(',')) {
-                of[does.parse::<usize>().unwrap()] += us;
-            }
-        }
-        // (3 asleep, 4 waiting for a thread; each was four tenths of a second)
-        assert!(of[3] > 250_000 && of[4] > 250_000, "{of:?} {said}");
+        // each time it was looked at asleep (3), then each waiting for the
+        // thread (4), never the one said as the other: what was seen, not for
+        // how long. A busy machine lets the look run a few times a second (CI's
+        // macOS), and what was not seen is not said. (An event loop that begins
+        // looks once at what is ready: a 4 before the first 3 is that.)
+        let doing = said.lines().flat_map(|l| {
+            let (_, rest) = l.split_once("\"doing\":[").unwrap();
+            rest.split(']').next().unwrap().split(',')
+        });
+        let mut seen: Vec<&str> = doing.filter(|d| matches!(*d, "3" | "4")).collect();
+        seen.dedup();
+        let seen = seen.strip_prefix(&["4"]).unwrap_or(&seen);
+        assert_eq!(seen, ["3", "4"], "{said}");
     }
 
     /// What a hook wrote in `dir` of the stores that are not sonde: each

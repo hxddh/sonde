@@ -17,12 +17,12 @@ import callers_lib  # noqa: F401 (the look begins with the first import past the
 
 
 async def main():
-    await asyncio.sleep(0.4)
+    await asyncio.sleep(0.6)
     ready = asyncio.Event()
     loop = asyncio.get_running_loop()
 
     def later():
-        time.sleep(0.4)
+        time.sleep(0.6)
         loop.call_soon_threadsafe(ready.set)
 
     threading.Thread(target=later).start()
