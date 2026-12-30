@@ -698,6 +698,31 @@ test("run again from a run: the program after a change, the newest run, shown as
   expect(app.shows("id:run-0 >> label:Live")).toBe(false);
 });
 
+test("a run's notification: Show findings opens its first, Run again runs it once more, from wherever the app is", async () => {
+  const app = await open("./fixtures/notified.tsx", live);
+  await place(app, "endpoints");
+  await openDemo(app);
+  await place(app, "run");
+  // the same key read again and again: a finding
+  await app.type("id:run-command", sh.times(10, sh.get("README.md")));
+  await runCommand(app);
+  await runView(app);
+  await app.waitFor("id:observations", { timeout: 15000 });
+  await app.waitUntil(() => !app.shows("id:run-0 >> label:Live") && app.shows("id:run-again"), { timeout: 30000 });
+  await place(app, "endpoints");
+  await app.keyboard.press("mod+alt+f");
+  await app.waitFor("id:fix", { timeout: 15000 });
+  const { api } = await import("../src/native");
+  const before = api.runs.list().length;
+  await place(app, "endpoints");
+  await app.keyboard.press("mod+alt+g");
+  await app.waitUntil(() => api.runs.list().length > before, { timeout: 15000 });
+  await app.waitUntil(() => !app.shows("id:run-0 >> label:Live") && app.shows("id:run-again"), { timeout: 30000 });
+  // (once, and once only)
+  await app.wait(1000);
+  expect(api.runs.list().length).toBe(before + 1);
+}, 90000);
+
 test("a run tried under faults: said before it runs, followed on its History as it goes, its trial opened and marked as one", async () => {
   const app = await demo();
   await app.type("id:run-command", sh.curl(`-X PUT --data hello ${sh.url("demo/trial.txt")} -o ${sh.sink}`));
@@ -1061,6 +1086,21 @@ test("Run with no command says why on press", async () => {
   await app.press("id:run-start");
   await app.waitFor("text:Type the command to run", { timeout: 3000 });
   expect(app.shows("id:run-pane")).toBe(false);
+});
+
+test("the operations copied are a table wherever they are pasted: text by tabs, and HTML", async () => {
+  const app = await open("../App.tsx", desktop);
+  await importRun(app, "copied.sonde", runText(5, "python <copied>.py", "2026-01-05T09:00:00Z"));
+  await app.waitFor("id:operations", { timeout: 15000 });
+  await runAction(app, "Copy the operations as a table");
+  await app.waitUntil(() => !!app.clipboardItem()?.html, { timeout: 10000 });
+  const { text, html } = app.clipboardItem()!;
+  const lines = text.split("\n");
+  expect(lines[0].split("\t").length).toBe(5);
+  // a row of the one is a row of the other
+  expect(html!.split("<tr>").length - 1).toBe(lines.length);
+  expect(html).toContain(`<th>${lines[0].split("\t")[1]}</th>`);
+  expect(html).toContain("<td>");
 });
 
 test("the operations are where they were left, sorted as they were, once another pane was looked at", async () => {

@@ -18,7 +18,8 @@ crates/sonde-core         config, vendors, credentials, jobs, guard + audit,  �
 crates/probes             54 probes, runner, matrix, reports │ code, the app's
 crates/s3raw              SigV4, addressing, retries, throttle, XML, ops      │ TSX counted)
 crates/reqlog             records, redaction, ring buffer, HAR                │
-crates/fmt (sonde-fmt)    a size, a count, a length of time; its English words ─┘
+crates/fmt (sonde-fmt)    a size, a count, a length of time; its English words │
+crates/heap (sonde-heap)  one word to glibc's allocator (the one unsafe call)  ─┘
 hooks/java                the Java caller hook's sources (its jars are built into sonde-proxy)
 fuzz/                     cargo-fuzz targets for what sonde reads from others (not in the workspace)
 ```
@@ -28,6 +29,7 @@ Dependencies point down:
 ```
 sonde-fmt ← sonde-core ← probes
 sonde-fmt ← sonde-analysis, sonde-core, sonde-cli
+sonde-heap ← sonde-analysis
 reqlog ← s3raw ← sonde-core
 reqlog ← s3raw ← sonde-proxy ← sonde-analysis
 sonde-core, probes, sonde-proxy, sonde-analysis ← sonde-nsh, sonde-cli

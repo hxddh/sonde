@@ -38,6 +38,7 @@
  "head.since": "与上次相比：%{what}",
  "head.sinceAllFailed": "未比较：每个请求都失败了",
  "head.noise": "（在噪声范围内）",
+ "run.notifyFindings": "查看问题",
  "run.notifyTitle": "%{command} 已结束",
  "runs.output": "输出",
  "viewer.shared": "分享的运行",

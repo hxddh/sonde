@@ -1729,7 +1729,7 @@ export const FIT_PADDING = 16;
  * columns go by rank where the table is narrow (`fitColumns`: the last
  * first, whole, never clipped). With `onSelect` a row is chosen by a press
  * (by its place in `rows`, whatever the sort; again lets it go), marked as
- * `selected`. */
+ * `selected`; without, a block of cells is dragged over and copied. */
 export function SimpleTable(props: { columns: string[]; rows: string[][]; mono?: boolean; max?: number; end?: number[]; fill?: number; ranked?: number; selected?: number | null; onSelect?: (row: number | null) => void; label?: string; /** the columns `cell` draws, by their place */ drawn?: number[]; cell?: (c: { column: number; text: string; /** the row's cells, as text */ cells: string[] }) => JSX.Element | undefined; testID?: string; /** inside a card or a chart: no box of its own, hairlines between its rows only */ bare?: boolean }) {
   const sort = signal<DataTableSort | null>(null);
   const width = signal(0);
@@ -1792,6 +1792,10 @@ export function SimpleTable(props: { columns: string[]; rows: string[][]; mono?:
       renderHeaderCell={titleCells(columns)}
       accessibilityLabel={props.label}
       rowSelectable={!!props.onSelect}
+      // (a table to read only: a block of it dragged over, or its keys with Shift, is copied as a table)
+      cellSelectable={!props.onSelect}
+      cellRangeSelectable={!props.onSelect}
+      rowHeader={false}
       rowClasses={props.onSelect ? order().map((i) => (i === props.selected ? SELECTED : "")) : undefined}
       onRowPress={props.onSelect ? choose : undefined}
       onRowActivate={props.onSelect ? choose : undefined}

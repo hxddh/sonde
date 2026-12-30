@@ -394,6 +394,21 @@ def _sonde_look(folder, own, place, path, reads_s3):
             sleeps[(code, i)] = said
         return said
 
+    def napping(f):
+        # whether the event loop a thread waits in waits for an
+        # `asyncio.sleep`: the next thing it has to do at a time is to end one
+        for _ in range(4):
+            if f is None:
+                return False
+            if f.f_code.co_name == "_run_once":
+                try:
+                    timer = f.f_locals["self"]._scheduled[0]
+                    return getattr(timer._callback, "__name__", "") == "_set_result_unless_cancelled"
+                except Exception:
+                    return False
+            f = f.f_back
+        return False
+
     def look(me):
         # the main thread's own line and what it does there, and the lines
         # inside a call that may be sending: a package's or the standard
@@ -419,7 +434,8 @@ def _sonde_look(folder, own, place, path, reads_s3):
                     first = k
                 f, deep = f.f_back, deep + 1
             if thread == main:
-                does = SLEEPING if doing == UNSAID and asleep(top) else doing
+                slept = asleep(top) if doing == UNSAID else doing == THREADS and napping(top)
+                does = SLEEPING if slept else doing
             if f is None or deep >= 400:
                 continue
             said, way = place(f), path(f)

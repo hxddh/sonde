@@ -895,15 +895,14 @@ export const followsEnd = (total: number, known: number, endSeen: number): boole
 const opsWidths = { bar: rememberedSize("ops.bar", 150), notes: rememberedSize("ops.notes", 320) };
 const kept = (key: keyof typeof opsWidths, fallback: number) => untracked(() => opsWidths[key].size()) || fallback;
 
-/** The operations as a table to paste (tab-separated), in the order given:
+/** The operations as a table to paste, its titles first, in the order given:
  * figures as plain numbers in one unit each, named in the column's title —
  * what the table shows ("840 ms", "2.35 s") would not sort or sum. */
-export function operationsText(view: RunView, rows: EpisodeRow[]): string {
-  const plain = (s: string) => s.replace(/[\t\r\n]+/g, " ");
+export function operationsRows(view: RunView, rows: EpisodeRow[]): string[][] {
   const head = [t("column.time"), t("column.operation"), t("column.requests"), t("runs.tookMs"), t("column.notes")];
   // plain numbers on purpose (to sort and sum where they are pasted): not `count()`, not `duration()`
-  const body = rows.map((e) => [e.start, plain(episodeTitle(e)), `${e.requests}`, `${Math.round(episodeMs(e) * 1000) / 1000}`, plain(episodeNotes(e, view.sharedNotes).join(" · "))]);
-  return [head, ...body].map((r) => r.join("\t")).join("\n");
+  const body = rows.map((e) => [e.start, episodeTitle(e), `${e.requests}`, `${Math.round(episodeMs(e) * 1000) / 1000}`, episodeNotes(e, view.sharedNotes).join(" · ")]);
+  return [head, ...body];
 }
 
 /** The operations' columns by rank. The outcome's dot, the operation and how

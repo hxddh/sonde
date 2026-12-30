@@ -169,10 +169,39 @@ pub fn git_stamp(dir: &Path) -> Option<GitStamp> {
     })
 }
 
-/// A run's header alone, from its first line (compressed or not).
+/// A run's header alone, from its first line (compressed or not). A command
+/// asks the same runs more than once (which was before this one, which are of
+/// its program), of thousands where a machine has recorded so many: one read
+/// is remembered while its file is as it was, and was not written just now
+/// (a second writing may leave the same length and time).
 pub fn read_header(path: &Path) -> Option<RunHeader> {
-    let mut lines = Lines::open(path).ok()?;
-    serde_json::from_slice(lines.line().ok()??).ok()
+    use std::collections::HashMap;
+    use std::time::{Duration, SystemTime};
+    type Read = HashMap<std::path::PathBuf, (u64, SystemTime, Option<RunHeader>)>;
+    static READ: std::sync::LazyLock<parking_lot::Mutex<Read>> =
+        std::sync::LazyLock::new(Default::default);
+    let is = std::fs::metadata(path).ok()?;
+    let written = is
+        .modified()
+        .ok()
+        .filter(|t| t.elapsed().is_ok_and(|ago| ago > Duration::from_secs(2)));
+    if let Some(written) = written
+        && let Some((len, at, header)) = READ.lock().get(path)
+        && (*len, *at) == (is.len(), written)
+    {
+        return header.clone();
+    }
+    let header = Lines::open(path)
+        .ok()
+        .and_then(|mut lines| serde_json::from_slice(lines.line().ok()??).ok());
+    if let Some(written) = written {
+        let mut read = READ.lock();
+        if read.len() >= 10_000 {
+            read.clear();
+        }
+        read.insert(path.to_path_buf(), (is.len(), written, header.clone()));
+    }
+    header
 }
 
 /// A run's first line as it is written (what tells one recording from

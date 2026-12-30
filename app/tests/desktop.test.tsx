@@ -1402,9 +1402,8 @@ test("where the time went: the run's parts add up to its time, and its slowest r
   expect(rows[1].parts.unsplit).toBe(100);
   expect(rows[1].total).toBe(1100 + 0);
   expect(splitSaid(rows)).toContain("60");
-  // what they waited for the program is a part of them (none said before 52.0)
-  expect(splitRows(limit as never, { ...tail, programMs: 40 } as never)[1].parts.program).toBe(40);
-  expect(rows[1].parts.program).toBe(0);
+  // a request's time is the store's: what it waited for the program is said apart, never a part of this bar (53.0)
+  expect(splitRows(limit as never, { ...tail, programMs: 40 } as never)[1]).toEqual(rows[1]);
   // a limit that says why it has no parts draws no run bar
   expect(splitRows({ ...limit, why: "untimed" } as never, null).length).toBe(0);
   // slowest requests none of whose first bytes were recorded: no bar of theirs (all of it "not recorded" says nothing)

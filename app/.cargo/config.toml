@@ -1,0 +1,5 @@
+# What the app's builds take from others, optimized in development too: Native Shell 0.12 stopped doing it, and the tests'
+# runner drew six to seventeen times slower (53.0). sonde's own crates stay quick to build.
+[profile.dev.package."*"]
+opt-level = 3
+debug = 0

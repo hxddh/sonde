@@ -49,7 +49,7 @@ slower past what its runs vary by. The run's file: 130 KiB and 133 KiB.
 
 ## Large runs
 
-**A million requests take about 340 MiB of memory** to read and analyse, in 9 s; `show --since` of two, about 500 MiB
+**A million requests take about 340 MiB of memory** to read and analyse, in 3 to 4 s on four cores (53.0; 9 s before); `show --since` of two, about 500 MiB
 (it reads one run at a time). Memory grows with the requests: about 350 bytes each (a record's 104 bytes and what
 it shares, its operation's 88, and the analysis's room), so 8 GB holds about twenty million. An imported access log
 took about 700 bytes a request until 39.0 (a million lines peaked at 677 MiB): each record kept its requester in a
@@ -58,6 +58,8 @@ part of its own; it is held with the user agent now, shared, and 300 thousand li
 Measured 2026-11-14 (22.0), release build, `/usr/bin/time` (peak resident memory), the commands once, the budgets
 twice (their ranges below). The runs are the budgets' lake job with real headers (`crates/analysis/tests/support`):
 a million requests, 170 MiB gzipped, 1.6 GiB of JSON lines.
+
+The times are of one core; since 53.0 what can go at once does (below).
 
 | A million requests | Time | Peak memory |
 | --- | --- | --- |
@@ -70,6 +72,13 @@ a million requests, 170 MiB gzipped, 1.6 GiB of JSON lines.
 Budgets (`crates/analysis/tests/budgets.rs`): CI runs each test optimised in a process of its own and fails it past
 its peak memory (what is measured and about an eighth more), which moves by a few percent from run to run. Time
 moves with a shared runner: it is said in the job's summary and fails only past several times what it takes.
+
+53.0: each thing is worked out once, and the parts that need nothing of each other go at once, on four threads at most, from ten thousand
+requests on (`crates/analysis/src/at_once.rs`). The same million, `sonde show`, one after another on a container of 4 vCPU: 52.5 s
+and 334 MiB under 52.0, 21.0 s and 332 MiB under 53.0, their text and JSON the same byte for byte. Three things grew faster than
+the run: places by objects (`detect/passed.rs`), folders by requests (`came.rs`), a finding's requests looked up one by one.
+Parts at once would hold a third more memory (437 MiB): glibc keeps what a thread lets go of for that thread, unless told to
+give it back (`crates/heap`).
 
 47.0 also finds where a million requests' keys came from and what data came late, in 373–381 MiB (388–400 before the blocks read at once were bounded; 374 for 46.2 in CI); the Time pane of
 them 317.

@@ -984,6 +984,56 @@ mod tests {
         assert_eq!(run(None), "import -\nrequire -\nwrapped -\nprocess -\n");
     }
 
+    /// An event loop that waits for an `asyncio.sleep` sleeps; one that waits
+    /// for a thread waits for it (53.0: both were a wait for a thread).
+    #[test]
+    fn an_event_loop_asleep_is_not_one_that_waits_for_a_thread() {
+        let support = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support");
+        let dir = tempfile::tempdir().unwrap();
+        let hook = tempfile::tempdir().unwrap();
+        let (var, value) = python_env(hook.path()).unwrap();
+        let ran = std::process::Command::new("python3")
+            .arg("slept_check.py")
+            .current_dir(&support)
+            .env("AWS_ENDPOINT_URL", "http://127.0.0.1:9")
+            .env("SONDE_PROGRAM", dir.path())
+            .env(var, value)
+            .output();
+        let Ok(out) = ran else {
+            eprintln!("skipped: python3 is not here");
+            return;
+        };
+        let err = String::from_utf8_lossy(&out.stderr);
+        if err.contains("No module named") {
+            eprintln!("skipped: {err}");
+            return;
+        }
+        assert!(out.status.success(), "{err}");
+        let said = std::fs::read_dir(dir.path()).unwrap().flatten();
+        let said = said.map(|e| std::fs::read_to_string(e.path()).unwrap());
+        let said: String = said.collect();
+        // (each line: its stretches `[from,to,…]`, and what each was)
+        let mut of = [0i64; 8];
+        for l in said.lines() {
+            let list = |key: &str, end: &str| {
+                let (_, rest) = l.split_once(&format!("\"{key}\":[")).unwrap();
+                rest.split(end).next().unwrap().to_string()
+            };
+            let at = list("at", "]]");
+            let at = at.split("],").map(|s| {
+                let mut n = s.trim_matches(['[', ']']).split(',');
+                let mut us = || n.next().unwrap().parse::<i64>().unwrap();
+                let from = us();
+                us() - from
+            });
+            for (us, does) in at.zip(list("doing", "]").split(',')) {
+                of[does.parse::<usize>().unwrap()] += us;
+            }
+        }
+        // (3 asleep, 4 waiting for a thread; each was four tenths of a second)
+        assert!(of[3] > 250_000 && of[4] > 250_000, "{of:?} {said}");
+    }
+
     /// What a hook wrote in `dir` of the stores that are not sonde: each
     /// line's `[agent, host, at]`.
     fn gone(dir: &std::path::Path) -> Vec<[String; 3]> {

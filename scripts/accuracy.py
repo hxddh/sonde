@@ -76,7 +76,7 @@ def ask(sonde, tmp, lang, words, name, case):
     done = subprocess.run([sonde, "run", *data, "-e", "demo", *trial, *case.get("args", []), "-o", str(run), "--", *words, name, prefix], cwd=home, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300)
     if done.returncode not in (0, 1) or not run.exists():
         return {"error": f"exit {done.returncode}\n{done.stdout[-1500:]}\n{done.stderr[-2500:]}"}
-    shown = subprocess.run([sonde, "show", *data, str(run), "-f", "json"], cwd=home, capture_output=True, text=True, timeout=60)
+    shown = subprocess.run([sonde, "show", *data, str(run), "-f", "json", "--all"], cwd=home, capture_output=True, text=True, timeout=60)
     if shown.returncode:
         return {"error": f"show: {shown.stderr[-1500:]}"}
     v = json.loads(shown.stdout)
@@ -89,7 +89,29 @@ def ask(sonde, tmp, lang, words, name, case):
         "said": done.stderr,
         "requests": v["summary"]["requests"],
         "diagnoses": v["diagnoses"],
+        "disagree": disagree(v),
     }
+
+
+def disagree(v):
+    """The figures of one run that say one thing in two ways (`show -f json --all`), where they do not say the same."""
+    waiting, time, parts = v["waiting"], v.get("time"), (v.get("limit") or {}).get("parts")
+    store = waiting["waitingMs"]
+    said = {"the kinds": sum(k["waitedMs"] for k in waiting["byKind"])}
+    lines = (v.get("ledger") or {}).get("callers", [])
+    # (a request that names no line is in none of them)
+    if sum(c["requests"] for c in lines) == v["summary"]["requests"]:
+        said["the program's lines"] = sum(c["waitedMs"] for c in lines)
+    # (between an attempt that failed and the next nothing is asked: said apart, and in what limits a run with its cause)
+    between = (time or {}).get("backoffMs") or 0
+    if time:
+        said["the headline"] = time["waitingMs"]
+        said["the run less its own"] = time["wallMs"] - time["ownMs"] - between
+    if parts:
+        said["what limits it"] = sum(parts[p] for p in ("firstByteMs", "transferMs", "throttledMs", "failedMs")) - between
+    # (each is rounded to a tenth where it is written)
+    room = 0.5 + 0.1 * len(waiting["byKind"]) + 0.002 * store
+    return [f"waited for the store {store:.1f} ms, and {ms:.1f} by {what}" for what, ms in said.items() if abs(ms - store) > room]
 
 
 def mended(sonde, tmp, words, name, case):
@@ -386,6 +408,11 @@ def main():
             continue
         if a.v:
             print(f"---- {lang} {name}\n{got['said']}")
+        # (a figure that says two things is wrong once, whatever the program)
+        for o in got["disagree"]:
+            wrong.append((LANGS[lang], name, o, None))
+            print(f"{lang} {name}: {o}")
+            failed = True
         off = []
         if "finds" in case:
             true = {k for k in case["finds"] if not k.startswith("~")}

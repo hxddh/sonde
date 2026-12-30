@@ -46,6 +46,8 @@ export AWS_ACCESS_KEY_ID=AKIDSONDEUITEST AWS_SECRET_ACCESS_KEY=sonde-ui-test-sec
 # the generated runner workspace keeps its own profiles: no debug info keeps it small
 export CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-0}"
 export CARGO_INCREMENTAL="${CARGO_INCREMENTAL:-0}"
+# (Native Shell's second copy of every build, for other checkouts: 6 GB of a runner's disk)
+export NSH_RUSTC_CACHE="${NSH_RUSTC_CACHE:-0}"
 if [ "${1:-}" = perf ]; then
   # a run of 100 000 operations in its runs folder (the second test's)
   python3 tests/fixtures/big.py "$SONDE_DATA_DIR/runs"

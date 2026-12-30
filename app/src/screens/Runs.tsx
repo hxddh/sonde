@@ -18,7 +18,7 @@ import { analysis } from "../analysis";
 import { pagedOperations } from "../paged";
 import { api, asError } from "../native";
 import { applyDemoFix, isDemoJob } from "../demo";
-import { type PlaceCommand, offerCommands, away, chooseBucket, prefix as storePrefix, copy, endpoints, findingOnOpen, go, newRunAsked, openRun, paneOnOpen, openRunFile, reading, report, runsChanged, runList, runsTick, showInSidebar, showingRun, startDemo, useEndpoint } from "../store";
+import { againOnOpen, type PlaceCommand, offerCommands, away, chooseBucket, prefix as storePrefix, copy, copyRows, endpoints, findingOnOpen, go, newRunAsked, openRun, paneOnOpen, openRunFile, reading, report, runsChanged, runList, runsTick, showInSidebar, showingRun, startDemo, useEndpoint } from "../store";
 import type { Diagnosis, FixEdit, LogLine, Observation, RunInfo, RunView, StatusPick } from "../types";
 import { FixEditDialog } from "../ui/fixedit";
 import { ReplayDialog } from "../ui/compare";
@@ -29,7 +29,7 @@ import { paletteOpen } from "../ui/palette";
 import { fileName, removeRun, rename, RenameDialog, runName, shareRun } from "../ui/manage";
 import { rememberedSize } from "../ui/sizes";
 import { linesOf, OperationDetail, OperationsTable, OutputTable, RecordingNote, RunHeader, RunList } from "../ui/runparts";
-import { Diagnoses, Elsewhere, diagnosesOf, findingMarks, FixDetail, headOf, operationsText, placeOf, runMeta, sharedFolder, storeFixOf } from "../ui/runview";
+import { Diagnoses, Elsewhere, diagnosesOf, findingMarks, FixDetail, headOf, operationsRows, placeOf, runMeta, sharedFolder, storeFixOf } from "../ui/runview";
 import { AskAgent, reviewsKept } from "../ui/askagent";
 import { ReviewLine } from "../ui/review";
 import { episodeTitle } from "../phrases";
@@ -184,6 +184,7 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
   });
   // (a run with no finding there opens on all its operations: what it asked goes with its pane)
   cleanup(() => untracked(findingOnOpen)?.path === props.path && findingOnOpen.set(null));
+  cleanup(() => untracked(againOnOpen) === props.path && againOnOpen.set(null));
   /** The place of the diagnosis chosen among the run's, while the run has it. */
   const chosenAt = (): number | null => {
     const v = view();
@@ -478,7 +479,7 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
           if (v)
             void source
               .first(COPY_ROWS)
-              .then(({ rows, total }) => copy(operationsText(v, rows), total > rows.length ? t("runs.copiedFirst", { n: rows.length, of: total }) : undefined))
+              .then(({ rows, total }) => copyRows(operationsRows(v, rows), total > rows.length ? t("runs.copiedFirst", { n: rows.length, of: total }) : undefined))
               // (a file written again since: the pane reads it again, or says so)
               .catch((e) => void (asError(e).kind !== "changed" && report(e)));
         },
@@ -681,6 +682,24 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
     if (!endpoints().some((e) => e.id === h.endpoint) && (h.endpoint !== "demo" || !(await startDemo()))) return;
     runAgain({ path: props.path, confirmed, onAsk: (ask) => askAgain.set(ask) }, h.command, h.endpoint, h.cwd);
   };
+  const canAgain = () => {
+    const v = view();
+    return !!v && !live() && ranCommand(v.header.command) && !v.trial && (v.header.endpoint === "demo" || endpoints().some((e) => e.id === v.header.endpoint));
+  };
+  const pressAgain = () => {
+    // one program at a time: a press while another runs says so, with its Stop
+    if (running()) return busy();
+    const h = view()!.header;
+    // a run sonde did not record here: its command is someone else's, read whole and confirmed first
+    if (view()!.external) return askAgain.set({ command: h.command!, cwd: h.cwd ?? null });
+    void again(null);
+  };
+  // (asked from the notification of its end: once it is read, and the endpoints are known)
+  effect(() => {
+    if (againOnOpen() !== props.path || !canAgain()) return;
+    againOnOpen.set(null);
+    untracked(pressAgain);
+  });
   const actions = () => (
     <View class="flex-row items-center gap-2">
       {/* the program running now: Stop, its one primary */}
@@ -689,7 +708,7 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
       </If>
       {/* the program again, after a change: its new run opens, saying what changed since this one */}
       {/* the built-in demo is not saved: running a demo run again starts it */}
-      <If when={!live() && ranCommand(view()?.header.command) && !view()?.trial && (view()!.header.endpoint === "demo" || endpoints().some((e) => e.id === view()!.header.endpoint))}>
+      <If when={canAgain()}>
         <Button
           small
           // one primary a screen: a diagnosis's Apply, while it shows, is; while anything is at work (a trial of this
@@ -697,14 +716,7 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
           variant={applying() || running() ? "outline" : "primary"}
           icon="play"
           label={t("runs.runAgain")}
-          onPress={() => {
-            // one program at a time: a press while another runs says so, with its Stop
-            if (running()) return busy();
-            const h = view()!.header;
-            // a run sonde did not record here: its command is someone else's, read whole and confirmed first
-            if (view()!.external) return askAgain.set({ command: h.command!, cwd: h.cwd ?? null });
-            void again(null);
-          }}
+          onPress={pressAgain}
           testID="run-again"
         />
       </If>

@@ -38,6 +38,7 @@
  "head.since": "since before: %{what}",
  "head.sinceAllFailed": "not compared: every request failed",
  "head.noise": " (within noise)",
+ "run.notifyFindings": "Show findings",
  "run.notifyTitle": "%{command} finished",
  "runs.output": "Output",
  "viewer.shared": "a shared run",
