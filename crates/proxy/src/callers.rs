@@ -988,12 +988,26 @@ mod tests {
     /// for a thread waits for it (53.0: both were a wait for a thread).
     #[test]
     fn an_event_loop_asleep_is_not_one_that_waits_for_a_thread() {
+        slept(false);
+    }
+
+    /// The same of a Python that names its library by a link to it, as
+    /// Homebrew's does (53.0: the library's lines were the program's own).
+    #[cfg(unix)]
+    #[test]
+    fn a_library_named_by_a_link_to_it_is_not_the_programs_own() {
+        slept(true);
+    }
+
+    fn slept(linked: bool) {
         let support = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support");
         let dir = tempfile::tempdir().unwrap();
         let hook = tempfile::tempdir().unwrap();
         let (var, value) = python_env(hook.path()).unwrap();
+        let link = tempfile::tempdir().unwrap();
         let ran = std::process::Command::new("python3")
             .arg("slept_check.py")
+            .args(linked.then(|| link.path().join("lib")))
             .current_dir(&support)
             .env("AWS_ENDPOINT_URL", "http://127.0.0.1:9")
             .env("SONDE_PROGRAM", dir.path())
@@ -1013,6 +1027,7 @@ mod tests {
         let said = said.map(|e| std::fs::read_to_string(e.path()).unwrap());
         let said: String = said.collect();
         // (each line: its stretches `[from,to,…]`, and what each was)
+        assert!(!said.contains("base_events.py"), "{said}");
         let mut of = [0i64; 8];
         for l in said.lines() {
             let list = |key: &str, end: &str| {
