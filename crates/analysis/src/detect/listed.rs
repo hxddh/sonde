@@ -91,6 +91,7 @@ pub(super) fn listed(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>)
         let mut again: Vec<u64> = of.iter().flat_map(|l| &l.1[1..]).map(|r| r.id).collect();
         again.extend(probes.remove(&(b, prefix)).unwrap_or_default());
         let n = ids.len();
+        claims.listed.push(prefix_name.clone());
         out.push(
             info(
                 p(

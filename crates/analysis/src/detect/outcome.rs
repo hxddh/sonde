@@ -30,15 +30,6 @@ fn listings<'a>(
 /// as late or later (`obs.neverread`). A finding that says how it missed
 /// them (a cursor by name, a time taken late, …) is said in its place.
 pub(super) fn never_read(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
-    const SAID: &[&str] = &[
-        "obs.latekeys",
-        "obs.passedover",
-        "obs.nameorder",
-        "obs.firstpage",
-    ];
-    if !ctx.any && (out.iter()).any(|o| o.phrases.first().is_some_and(|p| SAID.contains(&p.key))) {
-        return;
-    }
     let mut folders = crate::came::came(ctx.records, ctx.batches());
     folders.retain(|f| f.missed > 0);
     let n: usize = folders.iter().map(|f| f.missed).sum();
@@ -82,16 +73,6 @@ pub(super) fn never_read(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) 
 /// The same range or the same object read again is another finding's.
 pub(super) fn read_again(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
     use crate::used::As;
-    const SAID: &[&str] = &[
-        "obs.rangeagain",
-        "obs.hot",
-        "obs.hot.many",
-        "obs.hot.mixed",
-        "obs.wholeread",
-    ];
-    if !ctx.any && (out.iter()).any(|o| o.phrases.first().is_some_and(|p| SAID.contains(&p.key))) {
-        return;
-    }
     let ranged =
         |r: &Record| r.kind == "GetObject" && header(r, "range").is_some() && !r.is_error();
     if ctx.records.iter().filter(|r| ranged(r)).count() < ctx.at(10, 2) {
@@ -161,12 +142,7 @@ pub(super) fn unused_names(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observa
         })
         .collect();
     // (nothing written under it: listed again and again, said already)
-    let said: Vec<String> = (out.iter().flat_map(|o| &o.phrases))
-        .filter(|p| p.key == "obs.listed")
-        .filter_map(|p| p.args.iter().find(|(k, _)| *k == "prefix"))
-        .map(|(_, v)| v.to_string())
-        .collect();
-    much.retain(|f| ctx.any || !said.contains(&f.folder));
+    much.retain(|f| ctx.any || !claims.listed.contains(&f.folder));
     much.truncate(ctx.most());
     let mut each: HashMap<&str, Vec<u64>> = HashMap::new();
     for (f, id) in listings(ctx.records, much.iter().map(|f| f.folder.as_str())) {

@@ -204,7 +204,7 @@ pub(crate) fn lineage(
     let mut answered: Vec<u32> = (0..records.len() as u32)
         .filter(|i| reads(&records[*i as usize]))
         .collect();
-    answered.sort_unstable_by_key(|i| end_us(&records[*i as usize]));
+    answered.sort_by_cached_key(|i| end_us(&records[*i as usize]));
     let mut next = 0;
     let mut sent: Vec<u32> = (0..records.len() as u32)
         .filter(|i| {
@@ -212,7 +212,7 @@ pub(crate) fn lineage(
             writes(r) && writes_object(r)
         })
         .collect();
-    sent.sort_unstable_by_key(|i| start_us(&records[*i as usize]));
+    sent.sort_by_cached_key(|i| start_us(&records[*i as usize]));
     let threads = (records.iter()).any(|r| thread_of(r).is_some_and(|f| f == MODULE));
     let (mut made, mut stale, mut lost) = (0, 0, 0);
     // the reads an object was written anew from, by the write

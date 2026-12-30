@@ -3389,6 +3389,33 @@ impl Run {
         Run::reckoned(records, profile, observations, traces, false)
     }
 
+    /// A run with none before it to be compared with: what its program
+    /// keeps of it, and nothing a comparison reads.
+    pub(crate) fn alone(requests: usize, profile: Profile, observations: Vec<Observation>) -> Run {
+        Run {
+            requests,
+            objects: 0,
+            errors: 0,
+            profile,
+            observations,
+            folders: HashMap::new(),
+            traces: BTreeMap::new(),
+            asks: crate::fixloop::Asks::new(),
+            error_classes: BTreeMap::new(),
+            counts: HashMap::new(),
+            measured: false,
+            left: Default::default(),
+            went: Vec::new(),
+            whole_ms: None,
+            program_ms: None,
+            sdk: None,
+            checksums: BTreeSet::new(),
+            aws: None,
+            parts: None,
+            pool: None,
+        }
+    }
+
     fn reckoned(
         records: &[Record],
         profile: Profile,

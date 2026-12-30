@@ -12,6 +12,9 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap};
 
+use std::sync::{Arc, OnceLock};
+
+use parking_lot::Mutex;
 use reqlog::Record;
 use serde::Serialize;
 
@@ -502,7 +505,7 @@ pub(crate) fn request_name(r: &Record) -> String {
 /// or was never sent again, is one, counted once, by its last attempt.
 pub fn gave_up(records: &[Record]) -> Vec<bool> {
     let mut failed: Vec<bool> = records.iter().map(is_failure).collect();
-    for (failure, _) in retry_links(records) {
+    for &(failure, _) in retry_links(records).iter() {
         failed[failure] = false;
     }
     failed
@@ -528,7 +531,48 @@ pub fn retries(records: &[Record]) -> u64 {
 /// failing, not an SDK backing off: none of those is a retry. (An SDK set
 /// to wait a fixed fifth of a second or more between three attempts reads
 /// as that poll; the SDKs' own backoff grows or is jittered.)
-pub(crate) fn retry_links(records: &[Record]) -> Vec<(usize, usize)> {
+///
+/// Worked out once a run while it is [`held`].
+pub(crate) fn retry_links(records: &[Record]) -> Arc<Vec<(usize, usize)>> {
+    let of = at(records);
+    let held = (HELD.lock().iter())
+        .find(|(a, _)| *a == of)
+        .map(|(_, links)| links.clone());
+    match held {
+        Some(links) => links.get_or_init(|| Arc::new(links_of(records))).clone(),
+        None => Arc::new(links_of(records)),
+    }
+}
+
+type Links = Arc<OnceLock<Arc<Vec<(usize, usize)>>>>;
+
+/// The runs being analysed, by where their records are.
+static HELD: Mutex<Vec<((usize, usize), Links)>> = Mutex::new(Vec::new());
+
+fn at(records: &[Record]) -> (usize, usize) {
+    (records.as_ptr() as usize, records.len())
+}
+
+/// Holds what is worked out of a run once ([`retry_links`], asked for by ten
+/// of an analysis's steps) while its records are borrowed: nothing moves or
+/// changes them meanwhile.
+pub(crate) struct Held<'a>(&'a [Record], Links);
+
+pub(crate) fn held(records: &[Record]) -> Held<'_> {
+    let links = Links::default();
+    HELD.lock().push((at(records), links.clone()));
+    Held(records, links)
+}
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        let of = at(self.0);
+        HELD.lock()
+            .retain(|(a, l)| *a != of || !Arc::ptr_eq(l, &self.1));
+    }
+}
+
+fn links_of(records: &[Record]) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
     // only the places a failure was at are named: naming every request of a
     // large run would cost more than the rest of this pass
@@ -907,7 +951,7 @@ pub fn signals_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
     let links = retry_links(records);
     let mut sent_again = vec![false; records.len()];
     let mut followed = vec![false; records.len()];
-    for &(failure, retry) in &links {
+    for &(failure, retry) in links.iter() {
         sent_again[retry] = true;
         followed[failure] = true;
     }

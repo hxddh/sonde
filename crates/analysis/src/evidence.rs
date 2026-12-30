@@ -173,13 +173,20 @@ pub(crate) fn draw(
     }
     let batches = crate::detect::batch_deletes(records);
     let start = records.iter().map(start_us).min().unwrap_or(0);
-    for o in observations.iter_mut().filter(|o| o.seen.is_some()) {
+    let draw = |o: &mut crate::episode::Observation| {
         let own: HashSet<u64> = (o.episodes.iter())
             .filter_map(|i| episodes.get(*i))
             .flat_map(|e| e.records.iter().copied())
             .collect();
         o.evidence = of(records, &batches, &own, start);
-    }
+    };
+    let draw = &draw;
+    let each = observations.iter_mut().filter(|o| o.seen.is_some());
+    crate::at_once::all(
+        records.len(),
+        each.map(|o| Box::new(move || draw(o)) as crate::at_once::Part)
+            .collect(),
+    );
 }
 
 #[cfg(test)]

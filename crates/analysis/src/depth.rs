@@ -75,10 +75,10 @@ impl Orders {
     pub(crate) fn of(records: &[Record]) -> Orders {
         let n = records.len() as u32;
         let mut by_end: Vec<u32> = (0..n).collect();
-        by_end.sort_by_key(|&i| ends_at(&records[i as usize]));
+        by_end.sort_by_cached_key(|&i| ends_at(&records[i as usize]));
         let by_start = (!records.is_sorted_by_key(start_us)).then(|| {
             let mut o: Vec<u32> = (0..n).collect();
-            o.sort_by_key(|&i| start_us(&records[i as usize]));
+            o.sort_by_cached_key(|&i| start_us(&records[i as usize]));
             o
         });
         Orders { by_start, by_end }
@@ -449,7 +449,7 @@ pub(crate) fn backoff_ms(records: &[Record]) -> (f64, f64) {
             events.push((e, -1, 0, 0));
         }
     }
-    for (failure, retry) in links {
+    for &(failure, retry) in links.iter() {
         let (f, r) = (&records[failure], &records[retry]);
         let (s, e) = (ends_at(f), start_us(r));
         if e > s {

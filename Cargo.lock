@@ -2505,6 +2505,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "sonde-fmt",
+ "sonde-heap",
  "sonde-proxy",
  "syn 3.0.12",
  "sysinfo",
@@ -2581,6 +2582,13 @@ version = "52.0.0"
 dependencies = [
  "chrono",
  "serde_json",
+]
+
+[[package]]
+name = "sonde-heap"
+version = "52.0.0"
+dependencies = [
+ "libc",
 ]
 
 [[package]]

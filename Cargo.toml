@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/fmt",
+    "crates/heap",
     "crates/reqlog",
     "crates/s3raw",
     "crates/sonde-core",
@@ -13,6 +14,7 @@ members = [
 ]
 default-members = [
     "crates/fmt",
+    "crates/heap",
     "crates/reqlog",
     "crates/s3raw",
     "crates/sonde-core",
@@ -40,6 +42,7 @@ type_complexity = "allow"
 
 [workspace.dependencies]
 sonde-fmt = { path = "crates/fmt" }
+sonde-heap = { path = "crates/heap" }
 reqlog = { path = "crates/reqlog" }
 s3raw = { path = "crates/s3raw" }
 sonde-core = { path = "crates/sonde-core" }

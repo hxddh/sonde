@@ -1,0 +1,15 @@
+[package]
+name = "sonde-heap"
+description = "How the C library's allocator holds what sonde lets go of: the one crate with an unsafe call."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+# (the workspace's `forbid` cannot be lifted for one call)
+[lints.rust]
+unsafe_code = "deny"
+
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+libc = "0.2"

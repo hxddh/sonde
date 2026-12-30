@@ -127,7 +127,14 @@ pub fn engine_of(rs: &[&Record], formats: &[(Option<Format>, usize)]) -> Engine 
         .filter(|f| f.1 * 2 >= total.max(1))
         .map(|f| f.0);
     let mut tools: Vec<(Tool, usize)> = Vec::new();
-    for t in rs.iter().filter_map(|r| user_agent(r)).filter_map(tool_of) {
+    // (a run's agents are few, and each is held once: read once each)
+    let mut read: std::collections::HashMap<*const u8, Option<Tool>> = Default::default();
+    let mut tool = |ua: &str| *read.entry(ua.as_ptr()).or_insert_with(|| tool_of(ua));
+    for t in rs
+        .iter()
+        .filter_map(|r| user_agent(r))
+        .filter_map(&mut tool)
+    {
         match tools.iter_mut().find(|(u, _)| *u == t) {
             Some(e) => e.1 += 1,
             None => tools.push((t, 1)),

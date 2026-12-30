@@ -77,7 +77,7 @@ pub(super) fn commits(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>
             ));
             found.text = crate::phrase::en(&found.phrases);
         }
-        claims.table.extend(ids.iter().copied());
+        Arc::make_mut(&mut claims.table).extend(ids.iter().copied());
         out.push(
             found
                 .weigh(ids.len(), saved.len(), ctx.total)
@@ -137,7 +137,7 @@ pub(super) fn relog(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) 
         }
         let n = of.again.len();
         let times = of.times.values().copied().max().unwrap_or(2);
-        claims.table.extend(of.again.iter().chain(&of.firsts));
+        Arc::make_mut(&mut claims.table).extend(of.again.iter().chain(&of.firsts));
         out.push(
             info(
                 p(

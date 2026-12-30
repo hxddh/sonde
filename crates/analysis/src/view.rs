@@ -10,9 +10,7 @@ use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use crate::episode::{
-    Episode, Observation, Outcome, Shape, episodes, observations_of, shared_notes,
-};
+use crate::episode::{Episode, Observation, Outcome, Shape, observations_of, shared_notes};
 use crate::fixes::WhatIf;
 use crate::profile::{Profile, RequestPrices};
 use crate::run::RunFile;
@@ -285,19 +283,22 @@ impl Analysis {
         let before = named
             .map(std::path::Path::to_path_buf)
             .or_else(|| crate::fixloop::previous_run(dir, &key, header, path));
-        let traces = match before {
+        let traces = match &before {
             Some(_) => crate::episode::traces_of(header, records, &self.episodes),
             None => Vec::new(),
         };
-        // (only ever the later run compared: its asks are not read)
-        let mut run = crate::profile::Run::later(
-            records,
-            self.profile.clone(),
-            self.observations.clone(),
-            traces,
-        );
+        // (only ever the later run compared: its asks are not read; and with
+        // none before it, what a comparison alone reads is not worked out)
+        let (profile, observations) = (self.profile.clone(), self.observations.clone());
+        let mut run = match &before {
+            Some(_) => crate::profile::Run::later(records, profile, observations, traces),
+            None => crate::profile::Run::alone(records.len(), profile, observations),
+        };
         // its time the program's, as the run before's and its head line's
-        run.of_header(header, records);
+        match &before {
+            Some(_) => run.of_header(header, records),
+            None => run.program_ms = crate::run::compared_ms(header, records),
+        }
         // what its pool was offered: its program's next run is judged by it
         run.pool = crate::pool::tried(self.limit.as_ref(), &self.observations);
         run.went = self.why.went.clone();
@@ -329,14 +330,16 @@ impl Analysis {
         vitals: &crate::vitals::Vitals,
         prices: &RequestPrices,
     ) -> Analysis {
-        // (one after another: what each lets go the next uses, where threads
-        // would each keep what they let go, a third more memory at a million)
-        let summary = crate::summary::summarize_run(records, header);
-        let signals = crate::signals::of_run(records, prices, header);
-        let profile = crate::profile::profile(records, prices);
-        // (while little is held: what it takes to tell them is let go)
-        let repeated = crate::why::again(records);
-        let episodes = episodes(records);
+        let n = records.len();
+        // (what several of the steps ask, worked out once)
+        let _held = crate::signals::held(records);
+        crate::at_once::parts! { n;
+            episodes = crate::episode::episodes(records);
+            signals = crate::signals::of_run(records, prices, header);
+            profile = crate::profile::profile(records, prices);
+            summary = crate::summary::summarize_run(records, header);
+            repeated = crate::why::again(records);
+        }
         let mut observations = observations_of(header, records, &episodes);
         // (an imported log's times are to the second: its waiting is not known)
         let timed = !header.whole_seconds;
@@ -373,86 +376,103 @@ impl Analysis {
         // (a run held again, in the order it is replayed: 45 MB at a million, let
         // go before the operations are counted over)
         drop((reckoning.orders, reckoning.chains));
-        // the kinds each operation sent, a bit a kind; the answers it got, the
-        // latency buckets its requests fell in, and the folders they went to
-        let mut kind_names: Vec<String> = Vec::new();
-        let mut sent: Vec<u32> = Vec::with_capacity(episodes.len());
-        let mut masks: Vec<Masks> = Vec::new();
-        let mut mask_at: std::collections::HashMap<Masks, u32> = Default::default();
-        let mut status_names: Vec<(Option<u16>, Option<String>)> = Vec::new();
-        let mut folder_names: Vec<String> = Vec::new();
-        let mut folder_of: std::collections::HashMap<(&str, &str), u32> = Default::default();
-        let mut folder_at: Vec<u32> = Vec::with_capacity(episodes.len() + 1);
-        let mut folder_ids: Vec<u32> = Vec::with_capacity(episodes.len());
-        let mut callers: std::collections::HashMap<String, Vec<u32>> = Default::default();
-        let (mut placed, mut requested) = (false, false);
-        for (i, e) in episodes.iter().enumerate() {
-            folder_at.push(folder_ids.len() as u32);
-            let mine = folder_ids.len();
-            let mut mask = Masks::default();
-            for r in e.records.iter().filter_map(|id| reckoning.by_id.get(id)) {
-                mask.kinds |= 1
-                    << bit_of(
-                        &mut kind_names,
-                        r.kind.as_str(),
-                        |n, k| n == k,
-                        |k| k.to_string(),
-                    );
-                let answer = (
-                    r.status,
-                    r.rare()
-                        .error_body
-                        .as_deref()
-                        .and_then(crate::signals::s3_code),
-                );
-                mask.statuses |= 1
-                    << bit_of(
-                        &mut status_names,
-                        answer,
-                        |n, a| n.0 == a.0 && n.1.as_deref() == a.1,
-                        |a| (a.0, a.1.map(str::to_string)),
-                    );
-                mask.latencies |= 1 << latency_bucket(crate::signals::took_ms(r));
-                let b = r.bucket.as_deref().unwrap_or("");
-                let k = r.key.as_deref().unwrap_or("");
-                let dir = k.rfind('/').map_or("", |at| &k[..=at]);
-                let id = *folder_of.entry((b, dir)).or_insert_with(|| {
-                    folder_names.push(crate::profile::folder_of(r));
-                    folder_names.len() as u32 - 1
-                });
-                if !folder_ids[mine..].contains(&id) {
-                    folder_ids.push(id);
-                }
-                if let Some(c) = sonde_proxy::callers::caller(r) {
-                    match r.requester() == Some(c.as_str()) {
-                        true => requested = true,
-                        false => placed = true,
+        crate::at_once::parts! { n;
+            why = crate::why::why(
+                records,
+                &repeated,
+                &episodes,
+                vitals,
+                header,
+                waits,
+                prices,
+                &reckoning.by_id,
+                &profile.chains,
+                at_store,
+            );
+            counted = {
+                // the kinds each operation sent, a bit a kind; the answers it got, the
+                // latency buckets its requests fell in, and the folders they went to
+                let mut kind_names: Vec<String> = Vec::new();
+                let mut sent: Vec<u32> = Vec::with_capacity(episodes.len());
+                let mut masks: Vec<Masks> = Vec::new();
+                let mut mask_at: std::collections::HashMap<Masks, u32> = Default::default();
+                let mut status_names: Vec<(Option<u16>, Option<String>)> = Vec::new();
+                let mut folder_names: Vec<String> = Vec::new();
+                let mut folder_of: std::collections::HashMap<(&str, &str), u32> = Default::default();
+                let mut folder_at: Vec<u32> = Vec::with_capacity(episodes.len() + 1);
+                let mut folder_ids: Vec<u32> = Vec::with_capacity(episodes.len());
+                let mut callers: std::collections::HashMap<String, Vec<u32>> = Default::default();
+                let (mut placed, mut requested) = (false, false);
+                for (i, e) in episodes.iter().enumerate() {
+                    folder_at.push(folder_ids.len() as u32);
+                    let mine = folder_ids.len();
+                    let mut mask = Masks::default();
+                    for r in e.records.iter().filter_map(|id| reckoning.by_id.get(id)) {
+                        mask.kinds |= 1
+                            << bit_of(
+                                &mut kind_names,
+                                r.kind.as_str(),
+                                |n, k| n == k,
+                                |k| k.to_string(),
+                            );
+                        let answer = (
+                            r.status,
+                            r.rare()
+                                .error_body
+                                .as_deref()
+                                .and_then(crate::signals::s3_code),
+                        );
+                        mask.statuses |= 1
+                            << bit_of(
+                                &mut status_names,
+                                answer,
+                                |n, a| n.0 == a.0 && n.1.as_deref() == a.1,
+                                |a| (a.0, a.1.map(str::to_string)),
+                            );
+                        mask.latencies |= 1 << latency_bucket(crate::signals::took_ms(r));
+                        let b = r.bucket.as_deref().unwrap_or("");
+                        let k = r.key.as_deref().unwrap_or("");
+                        let dir = k.rfind('/').map_or("", |at| &k[..=at]);
+                        let id = *folder_of.entry((b, dir)).or_insert_with(|| {
+                            folder_names.push(crate::profile::folder_of(r));
+                            folder_names.len() as u32 - 1
+                        });
+                        if !folder_ids[mine..].contains(&id) {
+                            folder_ids.push(id);
+                        }
+                        if let Some(c) = sonde_proxy::callers::caller(r) {
+                            match r.requester() == Some(c.as_str()) {
+                                true => requested = true,
+                                false => placed = true,
+                            }
+                            let ops = callers.entry(c).or_default();
+                            if ops.last() != Some(&(i as u32)) {
+                                ops.push(i as u32);
+                            }
+                        }
                     }
-                    let ops = callers.entry(c).or_default();
-                    if ops.last() != Some(&(i as u32)) {
-                        ops.push(i as u32);
-                    }
+                    sent.push(*mask_at.entry(mask).or_insert_with(|| {
+                        masks.push(mask);
+                        masks.len() as u32 - 1
+                    }));
                 }
-            }
-            sent.push(*mask_at.entry(mask).or_insert_with(|| {
-                masks.push(mask);
-                masks.len() as u32 - 1
-            }));
+                folder_at.push(folder_ids.len() as u32);
+                drop(folder_of);
+                (sent, masks, kind_names, status_names, folder_at, folder_ids, folder_names, callers, requested && !placed)
+            };
         }
-        folder_at.push(folder_ids.len() as u32);
-        drop(folder_of);
-        let mut why = crate::why::why(
-            records,
-            &repeated,
-            &episodes,
-            vitals,
-            header,
-            waits,
-            prices,
-            &reckoning.by_id,
-            &profile.chains,
-            at_store,
-        );
+        let mut why = why;
+        let (
+            sent,
+            masks,
+            kind_names,
+            status_names,
+            folder_at,
+            folder_ids,
+            folder_names,
+            callers,
+            requesters,
+        ) = counted;
         crate::why::mark(
             &mut why,
             records,
@@ -468,7 +488,6 @@ impl Analysis {
         }
         let tail = crate::depth::tail(records, &profile, timed);
         let headroom = crate::depth::headroom(records, timed);
-        let requesters = requested && !placed;
         let ledger = crate::depth::ledger(&profile, &observations, requesters);
         let mut time = crate::summary::time_account(records, &summary, &profile, header);
         crate::summary::said_once(&mut time, &mut limit);

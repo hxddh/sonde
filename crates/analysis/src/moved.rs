@@ -450,13 +450,23 @@ fn matched(records: &[Record], tag: impl Fn(usize) -> u64) -> Vec<(usize, Was)> 
 /// for a reading that lets the ETags go. `tags`: each record's [`tag`], in
 /// blocks, each at the place of its first (0, or no block: none).
 pub(crate) fn mark(records: &mut [Record], tags: Vec<(usize, Vec<u64>)>) {
+    let of = marks(records, tags);
+    put(records, of);
+}
+
+/// What [`mark`] marks, told while the records are only looked at.
+pub(crate) fn marks(records: &[Record], tags: Vec<(usize, Vec<u64>)>) -> Vec<(usize, Was)> {
     let tag = |i: usize| {
         let after = tags.partition_point(|(from, _)| *from <= i);
         let of = after.checked_sub(1).map(|b| &tags[b]);
         of.and_then(|(from, tags)| tags.get(i - from).copied())
             .unwrap_or(0)
     };
-    for (i, was) in matched(records, tag) {
+    matched(records, tag)
+}
+
+pub(crate) fn put(records: &mut [Record], marks: Vec<(usize, Was)>) {
+    for (i, was) in marks {
         let v = match was {
             Was::Same(id) => format!("same {id}"),
             Was::Copy(id) => format!("copy {id}"),

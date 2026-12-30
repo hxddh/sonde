@@ -1624,17 +1624,22 @@ pub struct Reckoning<'a> {
 
 impl<'a> Reckoning<'a> {
     pub fn of(records: &'a [Record], profile: &'a Profile, timed: bool) -> Reckoning<'a> {
+        crate::at_once::parts! { records.len();
+            orders = timed.then(|| crate::depth::Orders::of(records));
+            waits = match timed {
+                true => crate::profile::waits_ms(records),
+                false => Vec::new(),
+            };
+            by_id = crate::episode::RecordsById::of(records);
+        }
         Reckoning {
             records,
             profile,
             timed,
             wall_ms: crate::profile::run_ms(None, profile),
-            by_id: crate::episode::RecordsById::of(records),
-            waits: match timed {
-                true => crate::profile::waits_ms(records),
-                false => Vec::new(),
-            },
-            orders: timed.then(|| crate::depth::Orders::of(records)),
+            by_id,
+            waits,
+            orders,
             chains: std::sync::OnceLock::new(),
         }
     }
@@ -1762,7 +1767,7 @@ pub fn rank_by_saving(findings: &mut [Observation], r: &Reckoning) {
         o.saves_cost = (o.saves_cost * 1e9).round() / 1e9;
     }
     if r.timed {
-        for o in findings.iter_mut() {
+        let time = |o: &mut Observation| {
             // a saving of time alone (sent at once) is reckoned where it is found
             if o.saves_requests > 0 && !o.saved_ids.is_empty() && saves_time(o) {
                 let kept: std::collections::HashSet<u64> = o.kept_ids.iter().copied().collect();
@@ -1793,7 +1798,14 @@ pub fn rank_by_saving(findings: &mut [Observation], r: &Reckoning) {
                 o.saving_text = Some(s.en());
                 o.saving = Some(s);
             }
-        }
+        };
+        let time = &time;
+        let each = findings.iter_mut();
+        crate::at_once::all(
+            r.records.len(),
+            each.map(|o| Box::new(move || time(o)) as crate::at_once::Part)
+                .collect(),
+        );
     }
     findings.sort_by(|a, b| {
         saves(b)
@@ -2205,9 +2217,9 @@ pub fn diagnose(
     let mut before: Option<WhatIf> = None;
     while !rest.is_empty() {
         if !above.is_empty() {
-            for (d, g) in rest.iter_mut() {
+            let after = |d: &mut Diagnosis, g: &[usize]| {
                 if !g.iter().any(|&i| saves(&findings[i])) || touches(g).is_disjoint(&touched) {
-                    continue;
+                    return;
                 }
                 let both: Vec<&Observation> = above
                     .iter()
@@ -2226,7 +2238,14 @@ pub fn diagnose(
                     d.saving.push(crate::phrase::p("obs.savesAfter", &[]));
                 }
                 d.saving_text = crate::phrase::en(&d.saving);
-            }
+            };
+            let after = &after;
+            let each = rest.iter_mut();
+            crate::at_once::all(
+                r.records.len(),
+                each.map(|(d, g)| Box::new(move || after(d, g)) as crate::at_once::Part)
+                    .collect(),
+            );
         }
         let best = (0..rest.len())
             .min_by(|&a, &b| better(&rest[a], &rest[b]))
