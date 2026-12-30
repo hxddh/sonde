@@ -3,7 +3,7 @@
 
 import { expect, test } from "nsh/test";
 import { pauseName, sh } from "./shell";
-import { live, pressFor, commitsText, copiesText, passedOverText, pathsText, reachUp, throttledText, elsewhereCommand, fileUrl, gridText, importRun, language, openDemo, openExample, desktop, place, reach, runCommand, scrollTo, runText, runView, runAction, runMenu, open, slow, pressable } from "./helpers";
+import { againToItsEnd, live, pressFor, commitsText, copiesText, passedOverText, pathsText, reachUp, throttledText, elsewhereCommand, fileUrl, gridText, importRun, language, openDemo, openExample, desktop, place, reach, runCommand, scrollTo, runText, runView, runAction, runMenu, open, slow, pressable } from "./helpers";
 
 // tests whose programs are POSIX shell's own (gzip, flock, mv; a command shown and scrubbed as sh reads it): skipped,
 // and said so, where Run starts programs in cmd.exe
@@ -586,13 +586,8 @@ test("a program over its runs: history, a baseline, and the flows of its request
   await app.waitUntil(() => !app.shows("id:hold-dialog"));
   // a third run at least (the tests before ran curl too): its trends, the runs of a stretch of days, and what it is
   // compared with a choice
-  // (it has begun first: until then the run before stands there, ended, and its History would be opened, to be left as
-  // the new one opens. The nightly's Windows, 2026-12-28)
-  const { api } = await import("../src/native");
-  const before = api.runs.list().length;
-  await app.press("id:run-again");
-  await app.waitUntil(() => api.runs.list().length > before, { timeout: slow(10000) });
-  await app.waitUntil(() => !app.shows("id:run-0 >> label:Live") && app.shows("id:run-again") && app.enabled("id:run-pane-mode-runs"), { timeout: 30000 });
+  await againToItsEnd(app);
+  await app.waitUntil(() => app.enabled("id:run-pane-mode-runs"), { timeout: 30000 });
   await app.press("id:run-pane-mode-runs");
   await app.waitFor("id:trend-requests", { timeout: slow(10000) });
   expect(app.shows("text:/^This command over [3-9] runs$/")).toBe(true);
@@ -687,10 +682,9 @@ test("run again from a run: the program after a change, the newest run, shown as
   await app.waitFor("id:run-again", { timeout: 10000 });
   const { api } = await import("../src/native");
   const before = api.runs.list().length;
-  await app.press("id:run-again");
+  await againToItsEnd(app);
   // it ran as the newest run, and its own view stays once it ended: no comparison opened in its place
-  await app.waitUntil(() => api.runs.list().length > before, { timeout: 10000 });
-  await app.waitUntil(() => !app.shows("id:run-0 >> label:Live") && app.shows("id:run-again"), { timeout: 30000 });
+  expect(api.runs.list().length > before).toBe(true);
   // (a while for what would open one: nothing marks that nothing opened)
   await app.wait(1500);
   expect(app.shows("id:compare")).toBe(false);
