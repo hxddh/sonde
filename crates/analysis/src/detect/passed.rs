@@ -276,6 +276,11 @@ pub(super) fn raced(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
             wrote.entry(at).or_default().push(r);
         }
     }
+    // (a key written once has one maker)
+    wrote.retain(|_, puts| puts.len() > 1);
+    if wrote.is_empty() {
+        return;
+    }
     // what was found there: a writer that read the key before it wrote it
     // again is no second maker of it
     let mut found: HashMap<At, Vec<&Record>> = HashMap::new();

@@ -15,7 +15,12 @@ use crate::phrase::{Phrase, p, plural};
 /// The stores of a run whose layout is known only by what else is in it:
 /// its bucket, whose it is, and its root with the trailing slash.
 #[derive(Default)]
-pub(crate) struct Stores(Vec<(Option<String>, Format, String)>);
+pub(crate) struct Stores {
+    of: Vec<(Option<String>, Format, String)>,
+    /// Whether any path may be MLflow's or DVC's, which each says itself:
+    /// asked of every request of a run, most of which have none.
+    by_path: bool,
+}
 
 /// A store: the tool, its bucket and its root.
 pub(crate) type Store<'a> = (Format, Option<&'a str>, &'a str);
@@ -69,10 +74,14 @@ fn clickhouse(rest: &str) -> bool {
     (rest.split_once('/')).is_some_and(|(a, b)| letters(a, 3) && letters(b, 29))
 }
 
+/// What a path of MLflow's artifacts has in it, and one of a DVC remote's.
+const MLFLOW: &str = "/artifacts";
+const DVC: &str = "files/md5";
+
 /// The start of the run a path of MLflow's artifacts is of, with its slash:
 /// `<experiment>/<run id>/artifacts/…`.
 fn mlflow(path: &str) -> Option<&str> {
-    let at = path.find("/artifacts")?;
+    let at = path.find(MLFLOW)?;
     let ends = matches!(path.as_bytes().get(at + 10), None | Some(b'/'));
     let run = path[..at].rsplit('/').next()?;
     (ends && hex(run, 32)).then(|| &path[..=at])
@@ -80,7 +89,7 @@ fn mlflow(path: &str) -> Option<&str> {
 
 /// Where a DVC remote begins, of a path of its cache: `files/md5/…`.
 fn dvc(path: &str) -> Option<&str> {
-    let at = path.find("files/md5")?;
+    let at = path.find(DVC)?;
     (at == 0 || path.as_bytes()[at - 1] == b'/').then(|| &path[..at])
 }
 
@@ -98,7 +107,11 @@ impl Stores {
     pub(crate) fn of(records: &[&Record]) -> Self {
         // (a layout's two marks, each a guess alone)
         let mut seen: HashMap<(Option<&str>, Format, &str), (usize, bool)> = HashMap::new();
+        let marks = [MLFLOW, DVC].map(memchr::memmem::Finder::new);
+        let mut by_path = false;
         for r in records {
+            by_path = by_path
+                || path_of(r).is_some_and(|p| marks.iter().any(|m| m.find(p.as_bytes()).is_some()));
             let Some(key) = r.key.as_deref() else {
                 continue;
             };
@@ -141,7 +154,7 @@ impl Stores {
             .collect();
         // (the deepest first: one may be under another)
         of.sort_by(|a, b| (b.2.len(), &a.0, &a.2).cmp(&(a.2.len(), &b.0, &b.2)));
-        Stores(of)
+        Stores { of, by_path }
     }
 
     /// The tool whose store `path` (a key, or a listing's prefix) is in, and
@@ -151,7 +164,7 @@ impl Stores {
         bucket: Option<&str>,
         path: &'p str,
     ) -> Option<(Format, &'p str)> {
-        for (b, tool, root) in &self.0 {
+        for (b, tool, root) in &self.of {
             if b.as_deref() != bucket {
                 continue;
             }
@@ -180,11 +193,14 @@ impl Stores {
                 return Some((*tool, &path[..root.len()]));
             }
         }
+        if !self.by_path {
+            return None;
+        }
         if let Some(run) = mlflow(path) {
             return Some((Format::Mlflow, run));
         }
         let root = dvc(path)?;
-        let rest = path[root.len() + "files/md5".len()..].trim_matches('/');
+        let rest = path[root.len() + DVC.len()..].trim_matches('/');
         // (its folder, one of its files, or the start of their names)
         let own = rest.bytes().all(|b| b.is_ascii_hexdigit() || b == b'/')
             || dvc_file(&path[root.len()..]).is_some();

@@ -2496,6 +2496,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "memchr",
  "parking_lot",
  "percent-encoding",
  "rand",
