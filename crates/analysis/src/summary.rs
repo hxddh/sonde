@@ -149,7 +149,7 @@ pub fn time_account(
             && !c.starts_with("imported from ")
             && !c.starts_with(crate::program::LOGS_OF)
     });
-    if !program || header.whole_seconds || records.is_empty() || profile.waiting_ms <= 0.0 {
+    if !program || header.whole_seconds || records.is_empty() || profile.in_flight_ms <= 0.0 {
         return None;
     }
     let time = sonde_fmt::duration;
@@ -159,26 +159,21 @@ pub fn time_account(
     // own work (41.0)
     let backoff_ms = {
         let (throttled, failed) = crate::depth::backoff_ms(records);
-        (throttled + failed).min((wall_ms - profile.waiting_ms).max(0.0))
+        (throttled + failed).min((wall_ms - profile.in_flight_ms).max(0.0))
     };
     let waits = crate::profile::waits_ms(records);
-    let own_in_ms = {
-        let of = records.iter().zip(&waits);
-        crate::profile::program_in_ms(of.filter(|(r, _)| {
-            r.rare().injected.is_none() && !is_failure(r) && r.waited != Default::default()
-        }))
-    };
-    let own_ms = wall_ms - profile.waiting_ms - backoff_ms + own_in_ms;
+    let own_in_ms = crate::profile::program_in_ms(records.iter().zip(&waits));
+    let own_ms = wall_ms - profile.in_flight_ms - backoff_ms + own_in_ms;
     // a trial's held or answered requests: sonde's time, where no other was in flight
     let injected = |r: &&Record| r.rare().injected.is_some();
     let injected_ms = match records.iter().any(|r| injected(&r)) {
         true => {
-            profile.waiting_ms
-                - crate::profile::waiting_ms_of(records.iter().filter(|r| !injected(r)))
+            profile.in_flight_ms
+                - crate::profile::in_flight_ms_of(records.iter().filter(|r| !injected(r)))
         }
         false => 0.0,
     };
-    let waiting_ms = (profile.waiting_ms - injected_ms - own_in_ms).max(0.0);
+    let waiting_ms = (profile.in_flight_ms - injected_ms - own_in_ms).max(0.0);
     let transfer_ms = waiting_ms * moving_share(records, &waits);
     let most = if own_ms > waiting_ms + backoff_ms {
         "program"
@@ -967,6 +962,125 @@ mod tests {
         assert_eq!(s.operations[0].max_ms, reqlog::MAX_LATENCY_MS);
         assert_eq!(Some(s.operations[0].p99_ms), sig.latency.p99_ms);
         assert_eq!(s.operations[0].p50_ms, 0.0);
+    }
+
+    /// 52.0 said "waiting on the store 98 ms" and, in the table under it,
+    /// "PutObject 1.20 s, p95 64 ms": the line left out what the requests
+    /// waited for the program, the table did not. Every figure of one run,
+    /// wherever it is shown, is of the store's time, and they agree.
+    #[test]
+    fn figures_of_one_run_agree_wherever_they_are_shown() {
+        use crate::profile::{program_share, waits_ms};
+        use crate::split::Dimension;
+        let kinds = ["GetObject", "PutObject", "UploadPart"];
+        // eight at a time, some a body the program was slow to send, some an
+        // answer it was slow to take, some that failed or that sonde answered
+        let rs: Vec<Record> = (0..400u32)
+            .map(|i| {
+                let (whole, n) = (20.0 + f64::from(i * 37 % 90), i64::from(i));
+                let status = if i % 41 == 0 { 503 } else { 200 };
+                let mut r = rec(kinds[i as usize % 3], status, whole, n / 8 * 70 + n % 8 * 3);
+                r.id = u64::from(i) + 1;
+                r.first_byte_ms = Some(whole * 0.7).into();
+                r.bucket = Some("b".into());
+                r.key = Some(format!("p{}/k{i}", i % 5).into());
+                match i % 4 {
+                    0 => r.waited.sending = (whole * 0.6) as f32,
+                    1 => r.waited.taking = (whole * 0.2) as f32,
+                    2 => r.waited.sending = (whole * 0.7) as f32,
+                    _ => {}
+                }
+                r
+            })
+            .collect();
+        let mut header = crate::run::RunHeader::new("e", "", "", Some("python3 etl.py".into()));
+        header.program_start = Some(rs[0].time - chrono::Duration::milliseconds(100));
+        header.program_ms = Some(9_000.0);
+        let prices = Default::default();
+        let near = |a: f64, b: f64, what: &str| {
+            assert!((a - b).abs() < 0.01 + b.abs() * 1e-6, "{what}: {a}, {b}");
+        };
+        let a = crate::view::Analysis::of_records(&header, &rs, &prices);
+        let (p, t) = (&a.profile, a.time.as_ref().unwrap());
+        assert!(
+            p.waiting_ms < p.in_flight_ms * 0.8,
+            "{} {}",
+            p.waiting_ms,
+            p.in_flight_ms
+        );
+        // the line, the tables, the parts: one waiting
+        near(t.waiting_ms, p.waiting_ms, "the line's and the profile's");
+        near(
+            t.own_ms + t.waiting_ms,
+            t.wall_ms,
+            "the program's and the store's",
+        );
+        near(
+            p.groups.iter().map(|g| g.waited_ms).sum(),
+            p.waiting_ms,
+            "the kinds'",
+        );
+        near(p.groups.iter().map(|g| g.share).sum(), 1.0, "their shares");
+        near(
+            p.groups.iter().map(|g| g.program_ms).sum::<f64>() + p.waiting_ms,
+            p.in_flight_ms,
+            "what waited for the program, and for the store",
+        );
+        for by in [Dimension::Kind, Dimension::Prefix, Dimension::Size] {
+            let s = crate::split::split(&rs, by, &prices);
+            near(
+                s.rows.iter().map(|r| r.waited_ms).sum(),
+                p.waiting_ms,
+                "a split's rows",
+            );
+            near(s.rows.iter().map(|r| r.share).sum(), 1.0, "their shares");
+        }
+        let parts = a.limit.as_ref().unwrap().parts;
+        near(
+            parts.first_byte_ms + parts.transfer_ms + parts.throttled_ms + parts.failed_ms,
+            p.waiting_ms,
+            "where the time went",
+        );
+        near(
+            rs.iter()
+                .zip(waits_ms(&rs))
+                .map(|(r, w)| w * (1.0 - program_share(r)))
+                .sum(),
+            p.waiting_ms,
+            "the requests' parts",
+        );
+        // one latency: the summary's, the table's, a split's, the signals'
+        let s = summarize(&rs);
+        let by_kind = crate::split::split(&rs, Dimension::Kind, &prices);
+        for g in &p.groups {
+            let o = s.operations.iter().find(|o| o.kind == g.kind).unwrap();
+            let r = by_kind.rows.iter().find(|r| r.key == g.kind).unwrap();
+            assert_eq!((o.p95_ms, o.max_ms), (g.p95_ms, g.max_ms));
+            assert_eq!(r.p95_ms, Some(g.p95_ms));
+            assert_eq!(r.waited_ms, g.waited_ms);
+        }
+        assert_eq!(a.signals.latency.p95_ms, Some(p.p95_ms));
+        let slowest = p.samples.iter().map(|x| x.ms).fold(0.0, f64::max);
+        near(
+            slowest,
+            p.groups.iter().map(|g| g.max_ms).fold(0.0, f64::max),
+            "the slowest",
+        );
+        let tail = a.tail.as_ref().unwrap();
+        assert!(tail.threshold_ms <= slowest + 0.05 && tail.median_ms <= tail.threshold_ms);
+        near(
+            tail.first_byte_ms + tail.transfer_ms + tail.failed_ms + tail.unsplit_ms,
+            tail.ms,
+            "the slowest requests' parts",
+        );
+        // and the run's point: what `runs`, `--since` and `max-waiting` go by
+        let point = crate::program::run_point("", "", &rs, p, &a.observations);
+        assert_eq!((point.waiting_ms, point.p95_ms), (p.waiting_ms, p.p95_ms));
+        let mut live = crate::program::RunFigures::new(prices.clone());
+        rs.iter().for_each(|r| live.add(r));
+        assert_eq!(live.point().p95_ms, p.p95_ms);
+        let off = live.point().waiting_ms / p.waiting_ms;
+        assert!((0.8..1.25).contains(&off), "as it runs, about: {off}");
     }
 
     /// 33.0: the bytes' share of the waiting was weighed by each request's

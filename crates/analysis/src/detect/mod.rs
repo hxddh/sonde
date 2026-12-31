@@ -11,8 +11,8 @@
 //! [`Ctx::renamed`]). A new analysis is a new detector, in its place in the
 //! list.
 
-use std::cell::OnceCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::{Arc, OnceLock};
 
 use chrono::{DateTime, Utc};
 use reqlog::Record;
@@ -144,6 +144,68 @@ pub(crate) const DETECTORS: &[(&str, Detect)] = &[
     ("serial", serial::serial),
 ];
 
+/// The first of [`DETECTORS`], which claim a table's requests.
+const TABLES: usize = 2;
+
+/// The detectors that leave something but a table's requests to one after
+/// them ([`Claims`]), and those they leave it to.
+const CHAINS: &[&[&str]] = &[
+    &["listed", "unusednames"],
+    &["rangeagain", "nearranges"],
+    &["piecemeal", "staleround", "rmw"],
+];
+
+/// What those hold that hold most, in bytes a request
+/// ([`crate::at_once::within`]), beside the run's writes, which many ask for
+/// and are found first. They go in this order, and the others last.
+const HOLDS: &[(&str, usize)] = &[
+    ("piecemeal", 24),
+    ("small", 18),
+    ("stoppedatgap", 18),
+    ("leftover", 15),
+    ("serial", 15),
+    ("elsewhere", 14),
+    ("hot", 8),
+    ("neverread", 12),
+    ("rangeagain", 10),
+    ("passedover", 9),
+    ("prefixrate", 9),
+    ("storedasked", 9),
+    ("smallreads", 2),
+];
+
+/// When the detectors `names`, one after another, have their turn, and what
+/// they hold: a little, where none is of [`HOLDS`].
+fn turn(names: &[&str]) -> (usize, usize) {
+    (HOLDS.iter().enumerate())
+        .find(|(_, (n, _))| names.contains(n))
+        .map_or((HOLDS.len(), 2), |(at, (_, w))| (at, *w))
+}
+
+/// The detectors that say nothing where another finding says how it came to
+/// be, or says it better: each with those.
+const SAID_BY: &[(&str, &[&str])] = &[
+    (
+        "neverread",
+        &[
+            "obs.latekeys",
+            "obs.passedover",
+            "obs.nameorder",
+            "obs.firstpage",
+        ],
+    ),
+    (
+        "readagain",
+        &[
+            "obs.rangeagain",
+            "obs.hot",
+            "obs.hot.many",
+            "obs.hot.mixed",
+            "obs.wholeread",
+        ],
+    ),
+];
+
 /// The most findings of one kind (a key read again and again, a prefix
 /// listed again) made at any threshold ([`crate::episode::traces`]), those
 /// that weigh the most: a trace is what a finding of the run before, at
@@ -159,7 +221,8 @@ pub(crate) const TRACES: usize = 1000;
 pub(crate) struct Claims {
     /// The requests of a table committed to a little at a time, or whose
     /// log is read again: what is wrong with them is that.
-    pub table: HashSet<u64>,
+    /// (The same for every detector after `commits` and `relog`.)
+    pub table: Arc<HashSet<u64>>,
     pub ranges: HashSet<u64>,
     /// The writes of objects rewritten a piece at a time: by one writer,
     /// what is wrong with them is that.
@@ -167,6 +230,8 @@ pub(crate) struct Claims {
     /// The writes of a round that came after its objects were read for the
     /// round before (`staleround`): what was read is not written back.
     pub stale: HashSet<u64>,
+    /// The folders said to be listed again and again.
+    pub listed: Vec<String>,
 }
 
 /// A run as its detectors read it: its records and operations, each record
@@ -184,11 +249,12 @@ pub(crate) struct Ctx<'a> {
     pub total: usize,
     prices: crate::profile::RequestPrices,
     pub run_cost: f64,
-    batches: &'a OnceCell<Vec<(usize, Vec<reqlog::Deleted>)>>,
-    writes: OnceCell<Writes<'a>>,
-    headget: OnceCell<HeadGet>,
-    renamed: OnceCell<(Vec<u64>, Vec<u64>)>,
-    moved: OnceCell<Vec<(usize, crate::moved::Was)>>,
+    batches: &'a OnceLock<Vec<(usize, Vec<reqlog::Deleted>)>>,
+    writes: OnceLock<Writes<'a>>,
+    headget: OnceLock<HeadGet>,
+    for_writes: OnceLock<HashSet<u64>>,
+    renamed: OnceLock<(Vec<u64>, Vec<u64>)>,
+    moved: OnceLock<Vec<(usize, crate::moved::Was)>>,
 }
 
 /// The run's writes by bucket ([`writes_by_bucket`]), and each bucket's by
@@ -317,7 +383,7 @@ impl<'a> Ctx<'a> {
         records: &'a [Record],
         episodes: &'a [Episode],
         any: bool,
-        batches: &'a OnceCell<Vec<(usize, Vec<reqlog::Deleted>)>>,
+        batches: &'a OnceLock<Vec<(usize, Vec<reqlog::Deleted>)>>,
     ) -> Ctx<'a> {
         let by_id = RecordsById::of(records);
         let owner = Owners::of(episodes);
@@ -340,10 +406,11 @@ impl<'a> Ctx<'a> {
             prices,
             run_cost,
             batches,
-            writes: OnceCell::new(),
-            headget: OnceCell::new(),
-            renamed: OnceCell::new(),
-            moved: OnceCell::new(),
+            writes: OnceLock::new(),
+            headget: OnceLock::new(),
+            for_writes: OnceLock::new(),
+            renamed: OnceLock::new(),
+            moved: OnceLock::new(),
         }
     }
 
@@ -403,7 +470,7 @@ impl<'a> Ctx<'a> {
 
     /// The run's batch deletes, each with the keys it names.
     pub(crate) fn batches(&self) -> &'a [(usize, Vec<reqlog::Deleted>)] {
-        let cell: &'a OnceCell<_> = self.batches;
+        let cell: &'a OnceLock<_> = self.batches;
         cell.get_or_init(|| batch_deletes(self.records))
     }
 
@@ -432,6 +499,12 @@ impl<'a> Ctx<'a> {
     pub(crate) fn moved(&self) -> &[(usize, crate::moved::Was)] {
         self.moved
             .get_or_init(|| crate::moved::writes(self.records))
+    }
+
+    /// The reads that a write on a condition goes by ([`hot::for_writes`]).
+    pub(crate) fn for_writes(&self) -> &HashSet<u64> {
+        self.for_writes
+            .get_or_init(|| hot::for_writes(self.records))
     }
 
     /// HEAD, then GET of the same object ([`headget::scan`]).
@@ -498,12 +571,61 @@ pub(crate) fn observations_at(
     episodes: &[Episode],
     any: bool,
 ) -> Vec<Observation> {
-    let batches = OnceCell::new();
+    let batches = OnceLock::new();
     let ctx = Ctx::new(records, episodes, any, &batches);
+    // a table's requests first, which nearly all leave out
     let mut claims = Claims::default();
+    let mut found: Vec<Vec<Observation>> = DETECTORS.iter().map(|_| Vec::new()).collect();
+    let (tables, rest) = DETECTORS.split_at(TABLES);
+    let (of_tables, of_rest) = found.split_at_mut(TABLES);
+    for ((_, detect), out) in tables.iter().zip(of_tables) {
+        detect(&ctx, &mut claims, out);
+    }
+    // then every other, at once: those that leave something to another
+    // ([`Claims`]) one after another among them
+    let mut chains: Vec<Vec<(Detect, &mut Vec<Observation>)>> =
+        CHAINS.iter().map(|_| Vec::new()).collect();
+    let mut parts: Vec<((usize, usize), crate::at_once::Part)> = Vec::new();
+    let (ctx_of, table) = (&ctx, &claims.table);
+    for ((name, detect), out) in rest.iter().zip(of_rest) {
+        if let Some(c) = CHAINS.iter().position(|c| c.contains(name)) {
+            chains[c].push((*detect, out));
+            continue;
+        }
+        let part = move || {
+            let mut claims = Claims {
+                table: table.clone(),
+                ..Default::default()
+            };
+            detect(ctx_of, &mut claims, out);
+        };
+        parts.push((turn(&[name]), Box::new(part)));
+    }
+    for (names, chain) in CHAINS.iter().zip(chains) {
+        let part = move || {
+            let mut claims = Claims {
+                table: table.clone(),
+                ..Default::default()
+            };
+            for (detect, out) in chain {
+                detect(ctx_of, &mut claims, out);
+            }
+        };
+        parts.push((turn(names), Box::new(part)));
+    }
+    // (13 bytes a request, and kept: none of the detectors' own)
+    let _ = ctx.writes();
+    parts.sort_by_key(|((at, _), _)| *at);
+    let parts = parts.into_iter().map(|((_, w), p)| (w, p)).collect();
+    crate::at_once::within(records.len(), parts);
     let mut out = Vec::new();
-    for (_, detect) in DETECTORS {
-        detect(&ctx, &mut claims, &mut out);
+    for ((name, _), mut found) in DETECTORS.iter().zip(found) {
+        let by = SAID_BY.iter().find(|(n, _)| n == name).map(|(_, by)| by);
+        let first = |o: &Observation| o.phrases.first().map_or("", |p| p.key);
+        if !any && by.is_some_and(|by| out.iter().any(|o| by.contains(&first(o)))) {
+            continue;
+        }
+        out.append(&mut found);
     }
     finish(&ctx, out)
 }
@@ -533,12 +655,12 @@ fn finish(ctx: &Ctx, mut out: Vec<Observation>) -> Vec<Observation> {
     // two of a run's findings that read the same once what changes between
     // runs is taken out (`t00/`, `t01/`) stay two, by their keys as they were
     crate::profile::name_findings(&mut out, &[]);
-    let named = std::cell::OnceCell::new();
-    for o in &mut out {
-        // a trace is only told apart from a finding: no fix, no callers
-        if any {
-            continue;
-        }
+    // a trace is only told apart from a finding: no fix, no callers
+    if any {
+        return out;
+    }
+    let named = OnceLock::new();
+    let tell = |o: &mut Observation| {
         // who in the program sent its requests
         let rs: Vec<&Record> = o
             .episodes
@@ -608,7 +730,14 @@ fn finish(ctx: &Ctx, mut out: Vec<Observation>) -> Vec<Observation> {
         {
             o.level = "info";
         }
-    }
+    };
+    let tell = &tell;
+    let each = out.iter_mut();
+    crate::at_once::all(
+        records.len(),
+        each.map(|o| Box::new(move || tell(o)) as crate::at_once::Part)
+            .collect(),
+    );
     // (a warning made no warning goes after those still one)
     out.sort_by_key(|o| o.level != "warn");
     out
@@ -723,7 +852,7 @@ mod tests {
     /// Runs one detector alone, by its name in [`DETECTORS`].
     fn alone(name: &str, records: &[Record], any: bool) -> Vec<Observation> {
         let episodes = crate::episode::episodes(records);
-        let batches = OnceCell::new();
+        let batches = OnceLock::new();
         let ctx = Ctx::new(records, &episodes, any, &batches);
         let (_, detect) = DETECTORS.iter().find(|(n, _)| *n == name).unwrap();
         let mut out = Vec::new();
@@ -765,7 +894,7 @@ mod tests {
                 r
             })
             .collect();
-        let batches = OnceCell::new();
+        let batches = OnceLock::new();
         let episodes = crate::episode::episodes(&records);
         let ctx = Ctx::new(&records, &episodes, false, &batches);
         let writes = ctx.writes();
@@ -794,6 +923,32 @@ mod tests {
                 scanned(w, *first, *last, |k| k.starts_with(prefix)),
                 "{b}/{prefix} {first:?} {last:?}"
             );
+        }
+    }
+
+    /// The lists that say which detectors go at once name detectors, and none
+    /// leaves something to one that no chain puts after it (53.0: one read
+    /// what those before it had found, and said it again).
+    #[test]
+    fn detectors_at_once_leave_nothing_to_each_other_but_in_a_chain() {
+        let at = |n: &str| DETECTORS.iter().position(|(m, _)| *m == n);
+        for n in (CHAINS.iter().flat_map(|c| c.iter()))
+            .chain(HOLDS.iter().map(|(n, _)| n))
+            .chain(SAID_BY.iter().map(|(n, _)| n))
+        {
+            assert!(at(n).is_some_and(|i| i >= TABLES), "{n}");
+        }
+        for c in CHAINS {
+            assert!(c.is_sorted_by_key(|n| at(n)), "{c:?}");
+        }
+        // what a detector finds it says without looking at what was found
+        for f in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src/detect")).unwrap() {
+            let path = f.unwrap().path();
+            let text = std::fs::read_to_string(&path).unwrap();
+            if !path.ends_with("mod.rs") {
+                assert!(!text.contains("(out.iter())"), "{}", path.display());
+                assert!(!text.contains("out.iter().any("), "{}", path.display());
+            }
         }
     }
 
@@ -845,7 +1000,7 @@ mod tests {
             })
             .collect();
         let episodes = crate::episode::episodes(&records);
-        let batches = OnceCell::new();
+        let batches = OnceLock::new();
         let ctx = Ctx::new(&records, &episodes, true, &batches);
         let near = |claims: &mut Claims| {
             let mut out = Vec::new();

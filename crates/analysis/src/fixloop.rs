@@ -1460,7 +1460,7 @@ fn earlier_runs<'a>(
     let beside = (canon(&beside) != canon(dir)).then_some(beside);
     let not = not.canonicalize().ok();
     let mut seen: std::collections::HashSet<PathBuf> = Default::default();
-    let mut runs = std::fs::read_dir(dir)
+    let there = std::fs::read_dir(dir)
         .into_iter()
         .chain(beside.and_then(|b| std::fs::read_dir(b).ok()))
         .flatten()
@@ -1468,17 +1468,21 @@ fn earlier_runs<'a>(
         .map(|e| e.path())
         .chain(crate::index::elsewhere(dir))
         .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("sonde"))
-        .filter(|p| seen.insert(canon(p)))
-        .filter_map(|p| {
-            let h = crate::run::read_header(&p)?;
-            (h.is_recording()
+        .collect();
+    let mut runs = crate::run::read_headers(there)
+        .into_iter()
+        .filter(|(_, h)| {
+            h.is_recording()
                 && !h.incomplete
                 && h.created < created
                 && same_folder(cwd, h.cwd.as_deref())
-                && crate::program::key_of(&h).as_deref() == Some(key))
-            .then_some((p, h))
+                && crate::program::key_of(h).as_deref() == Some(key)
         })
-        .filter(|(p, _)| not.is_none() || p.canonicalize().ok() != not)
+        // (where a file really is, asked of the few left, not of the thousands)
+        .filter(|(p, _)| {
+            let is = canon(p);
+            Some(&is) != not.as_ref() && seen.insert(is)
+        })
         .collect::<Vec<_>>();
     // the newest first: one that failed or is empty is passed over
     runs.sort_by_key(|(_, h)| std::cmp::Reverse(h.created));

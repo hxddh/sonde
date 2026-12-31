@@ -10,7 +10,7 @@
 #             (`layout:min`, `layout:wide`: the variants whose name starts so)
 #   viewer    the web viewer's (viewer/tests/viewer.test.tsx)
 # With UI_LANES=2 and no part named, desktop first (it builds), then `screens
-# run` beside `layout viewer`: ui (macos)'s, one runner that builds cold.
+# run` beside `layout viewer`: `macos`'s, one runner that builds cold.
 # `ui-tests.sh perf` runs the performance tests alone (100,000 rows loaded and
 # scrolled; a run of 100,000 operations opened and scrolled; startup, and a still
 # Time pane's work; CI's nightly run).
@@ -46,6 +46,8 @@ export AWS_ACCESS_KEY_ID=AKIDSONDEUITEST AWS_SECRET_ACCESS_KEY=sonde-ui-test-sec
 # the generated runner workspace keeps its own profiles: no debug info keeps it small
 export CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-0}"
 export CARGO_INCREMENTAL="${CARGO_INCREMENTAL:-0}"
+# (Native Shell's second copy of every build, for other checkouts: 6 GB of a runner's disk)
+export NSH_RUSTC_CACHE="${NSH_RUSTC_CACHE:-0}"
 if [ "${1:-}" = perf ]; then
   # a run of 100 000 operations in its runs folder (the second test's)
   python3 tests/fixtures/big.py "$SONDE_DATA_DIR/runs"

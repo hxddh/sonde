@@ -713,7 +713,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1082,9 +1082,9 @@ dependencies = [
 
 [[package]]
 name = "hyper-util"
-version = "0.1.22"
+version = "0.1.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "94af64f0498600fb68aac31ebe9a148489f3f12b989fc22072be2b82368e268a"
+checksum = "3ed6bc133d1596e01ed1c7cffec4c4e3cf6de9ff0e22bd3e805c89977614a2a7"
 dependencies = [
  "base64",
  "bytes",
@@ -1526,8 +1526,8 @@ dependencies = [
 
 [[package]]
 name = "nsh-core"
-version = "0.11.1"
-source = "git+https://github.com/longbridge/nsh?rev=9b9260cd8ce04e797729e424c6188f79715bce85#9b9260cd8ce04e797729e424c6188f79715bce85"
+version = "0.12.0"
+source = "git+https://github.com/longbridge/nsh?rev=7b4d3a743925613d6b709ed111032741c7f49383#7b4d3a743925613d6b709ed111032741c7f49383"
 dependencies = [
  "cap-std",
  "crc32fast",
@@ -1548,6 +1548,7 @@ dependencies = [
  "tokio",
  "unicode-linebreak",
  "unicode-properties",
+ "unicode-segmentation",
  "url",
  "windows-sys 0.61.2",
  "wuff",
@@ -1555,8 +1556,8 @@ dependencies = [
 
 [[package]]
 name = "nsh-macros"
-version = "0.11.1"
-source = "git+https://github.com/longbridge/nsh?rev=9b9260cd8ce04e797729e424c6188f79715bce85#9b9260cd8ce04e797729e424c6188f79715bce85"
+version = "0.12.0"
+source = "git+https://github.com/longbridge/nsh?rev=7b4d3a743925613d6b709ed111032741c7f49383#7b4d3a743925613d6b709ed111032741c7f49383"
 dependencies = [
  "imagesize",
  "proc-macro2",
@@ -1758,7 +1759,7 @@ checksum = "4a6394b9e965e73d0a289ee54f589087e2c676aedf60885baf52c76b771e4958"
 
 [[package]]
 name = "probes"
-version = "52.0.0"
+version = "53.0.0"
 dependencies = [
  "async-trait",
  "base64",
@@ -1907,7 +1908,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "reqlog"
-version = "52.0.0"
+version = "53.0.0"
 dependencies = [
  "arcstr",
  "chrono",
@@ -1923,9 +1924,9 @@ dependencies = [
 
 [[package]]
 name = "reqwest"
-version = "0.13.5"
+version = "0.13.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "16a1cfa75cc186dd73d5818e510e042e40927bccc9c236b061cea97e1eb08029"
+checksum = "0e0653e9e1f72c9407e6ce9b60f1b71b1a8a1d73ad6ba82a8060205ac785ebe6"
 dependencies = [
  "base64",
  "bytes",
@@ -2130,7 +2131,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2165,7 +2166,7 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
 name = "s3raw"
-version = "52.0.0"
+version = "53.0.0"
 dependencies = [
  "async-trait",
  "base64",
@@ -2483,7 +2484,7 @@ dependencies = [
 
 [[package]]
 name = "sonde-analysis"
-version = "52.0.0"
+version = "53.0.0"
 dependencies = [
  "base64",
  "bytes",
@@ -2505,6 +2506,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "sonde-fmt",
+ "sonde-heap",
  "sonde-proxy",
  "syn 3.0.12",
  "sysinfo",
@@ -2515,7 +2517,7 @@ dependencies = [
 
 [[package]]
 name = "sonde-cli"
-version = "52.0.0"
+version = "53.0.0"
 dependencies = [
  "anyhow",
  "bytes",
@@ -2547,7 +2549,7 @@ dependencies = [
 
 [[package]]
 name = "sonde-core"
-version = "52.0.0"
+version = "53.0.0"
 dependencies = [
  "async-trait",
  "base64",
@@ -2577,15 +2579,22 @@ dependencies = [
 
 [[package]]
 name = "sonde-fmt"
-version = "52.0.0"
+version = "53.0.0"
 dependencies = [
  "chrono",
  "serde_json",
 ]
 
 [[package]]
+name = "sonde-heap"
+version = "53.0.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "sonde-nsh"
-version = "52.0.0"
+version = "53.0.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2609,7 +2618,7 @@ dependencies = [
 
 [[package]]
 name = "sonde-proxy"
-version = "52.0.0"
+version = "53.0.0"
 dependencies = [
  "base64",
  "bytes",
@@ -2746,7 +2755,7 @@ dependencies = [
  "getrandom 0.4.4",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2978,15 +2987,16 @@ dependencies = [
 
 [[package]]
 name = "tower-http"
-version = "0.6.11"
+version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4cfcf7e2740e6fc6d4d688b4ef00650406bb94adf4731e43c096c3a19fe40840"
+checksum = "08a05a66a4fdd61cbbe0a1d755ffe0ca6aba159dd4820936a0ff8a8278245b9c"
 dependencies = [
  "bitflags 2.13.3",
  "bytes",
  "futures-util",
  "http",
  "http-body",
+ "percent-encoding",
  "pin-project-lite",
  "tower",
  "tower-layer",
@@ -3074,6 +3084,12 @@ name = "unicode-properties"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "993ad287eb20e8ba755312801cfe1413e0f25d604075863acaddca10b04c1833"
+
+[[package]]
+name = "unicode-segmentation"
+version = "1.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8d309bcbf7a8c8c9b320728bfe9b8c49c0f177e26fd5bff47528db4cb7df8ddc"
 
 [[package]]
 name = "unicode-width"
@@ -3276,7 +3292,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]

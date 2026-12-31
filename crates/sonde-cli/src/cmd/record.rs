@@ -393,7 +393,7 @@ pub fn timeline_line(r: &Record, color: bool) -> String {
         .join("  ");
     // pad outside the paint: escape codes have no width
     let pad = " ".repeat(5usize.saturating_sub(visible_len(r, refused)));
-    let latency = format!("{:.0} ms", r.latency_ms);
+    let latency = format!("{:.0} ms", sonde_analysis::signals::took_ms(r));
     let mut line = format!(
         "{}  {status}{pad}  {latency:>7}  {bytes:>10}  {:<24} {target}",
         paint(&time, "2", color),

@@ -984,6 +984,65 @@ mod tests {
         assert_eq!(run(None), "import -\nrequire -\nwrapped -\nprocess -\n");
     }
 
+    /// An event loop that waits for an `asyncio.sleep` sleeps; one that waits
+    /// for a thread waits for it (53.0: both were a wait for a thread).
+    #[test]
+    fn an_event_loop_asleep_is_not_one_that_waits_for_a_thread() {
+        slept(false);
+    }
+
+    /// The same of a Python that names its library by a link to it, as
+    /// Homebrew's does (53.0: the library's lines were the program's own).
+    #[cfg(unix)]
+    #[test]
+    fn a_library_named_by_a_link_to_it_is_not_the_programs_own() {
+        slept(true);
+    }
+
+    fn slept(linked: bool) {
+        let support = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support");
+        let dir = tempfile::tempdir().unwrap();
+        let hook = tempfile::tempdir().unwrap();
+        let (var, value) = python_env(hook.path()).unwrap();
+        let link = tempfile::tempdir().unwrap();
+        let ran = std::process::Command::new("python3")
+            .arg("slept_check.py")
+            .args(linked.then(|| link.path().join("lib")))
+            .current_dir(&support)
+            .env("AWS_ENDPOINT_URL", "http://127.0.0.1:9")
+            .env("SONDE_PROGRAM", dir.path())
+            .env(var, value)
+            .output();
+        let Ok(out) = ran else {
+            eprintln!("skipped: python3 is not here");
+            return;
+        };
+        let err = String::from_utf8_lossy(&out.stderr);
+        if err.contains("No module named") {
+            eprintln!("skipped: {err}");
+            return;
+        }
+        assert!(out.status.success(), "{err}");
+        let said = std::fs::read_dir(dir.path()).unwrap().flatten();
+        let said = said.map(|e| std::fs::read_to_string(e.path()).unwrap());
+        let said: String = said.collect();
+        // the library's own lines are never the program's
+        assert!(!said.contains("base_events.py"), "{said}");
+        // each time it was looked at asleep (3), then each waiting for the
+        // thread (4), never the one said as the other: what was seen, not for
+        // how long. A busy machine lets the look run a few times a second (CI's
+        // macOS), and what was not seen is not said. (An event loop that begins
+        // looks once at what is ready: a 4 before the first 3 is that.)
+        let doing = said.lines().flat_map(|l| {
+            let (_, rest) = l.split_once("\"doing\":[").unwrap();
+            rest.split(']').next().unwrap().split(',')
+        });
+        let mut seen: Vec<&str> = doing.filter(|d| matches!(*d, "3" | "4")).collect();
+        seen.dedup();
+        let seen = seen.strip_prefix(&["4"]).unwrap_or(&seen);
+        assert_eq!(seen, ["3", "4"], "{said}");
+    }
+
     /// What a hook wrote in `dir` of the stores that are not sonde: each
     /// line's `[agent, host, at]`.
     fn gone(dir: &std::path::Path) -> Vec<[String; 3]> {

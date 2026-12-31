@@ -11,6 +11,7 @@
 //! `sonde-proxy`'s.
 
 pub mod aftermath;
+mod at_once;
 pub mod came;
 pub mod code;
 pub mod critical;

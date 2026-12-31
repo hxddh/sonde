@@ -13,6 +13,7 @@ workspace = true
 [dependencies]
 sonde-proxy.workspace = true
 sonde-fmt.workspace = true
+sonde-heap.workspace = true
 s3raw.workspace = true
 reqlog.workspace = true
 serde.workspace = true

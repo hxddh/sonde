@@ -56,7 +56,7 @@ fn bar(strip: &[u8], states: &[State], color: bool) -> String {
         let most = seen.iter().rev().max_by_key(|(_, n)| *n).map(|(s, _)| *s);
         match most {
             Some(s) if color => {
-                out.push_str(&format!("\x1b[{}m█\x1b[0m", mark(s).1));
+                out.push_str(&sonde_fmt::colour(mark(s).1, "█"));
             }
             Some(s) => out.push(mark(s).0),
             None => out.push(' '),
@@ -79,7 +79,7 @@ pub(super) fn lines(w: &Whole, color: bool) -> Vec<String> {
         .filter(|p| p.share >= 0.005)
         .map(|p| {
             let mark = match color {
-                true => format!("\x1b[{}m█\x1b[0m", mark(p.state).1),
+                true => sonde_fmt::colour(mark(p.state).1, "█"),
                 false => mark(p.state).0.to_string(),
             };
             format!("{mark} {} {}", p.state.text(), output::duration(p.ms))
@@ -240,7 +240,7 @@ fn critical(a: &Analysis, color: bool) -> Vec<String> {
     const COLORS: [&str; 6] = ["33", "34", "35", "36", "32", "31"];
     let letter = |g: i32| (b'a' + (g as u8).min(24)) as char;
     let mark = |g: i32| match g {
-        0.. if color => format!("\x1b[{}m█\x1b[0m", COLORS[g as usize % COLORS.len()]),
+        0.. if color => sonde_fmt::colour(COLORS[g as usize % COLORS.len()], "█"),
         0.. => letter(g).to_string(),
         -1 => "·".into(),
         -3 => "z".into(),

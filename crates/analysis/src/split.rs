@@ -76,6 +76,8 @@ pub struct Row {
     pub p99_ms: Option<f64>,
     /// The program's waiting that was theirs ([`crate::profile::Group::waited_ms`]).
     pub waited_ms: f64,
+    /// What they waited for the program ([`crate::profile::Group::program_ms`]).
+    pub program_ms: f64,
     /// `waited_ms` over the run's waiting (the rows add up to 1).
     pub share: f64,
     pub cost: f64,
@@ -209,7 +211,7 @@ pub fn split(records: &[Record], by: Dimension, prices: &RequestPrices) -> Split
     let keyer = Keyer::new(by, records);
     let keys: Vec<String> = records.iter().map(|r| keyer.key(r)).collect();
     let slow_at = slow_ms(records);
-    let is_slow = |r: &Record| slow_at > 0.0 && r.latency_ms >= slow_at;
+    let is_slow = |r: &Record| slow_at > 0.0 && crate::signals::took_ms(r) >= slow_at;
     // (as the run's profile tells it: no request took any time)
     let timed = records.iter().any(|r| r.latency_ms > 0.0);
 
@@ -240,7 +242,7 @@ pub fn split(records: &[Record], by: Dimension, prices: &RequestPrices) -> Split
         groups.entry((folded, name)).or_default().extend(rs);
     }
     let waited = crate::profile::waited_us(&groups);
-    let busy_us: f64 = waited.values().sum();
+    let busy_us: f64 = waited.values().map(|w| w.0).sum();
     let total_cost: f64 = records.iter().map(|r| price(r, prices)).sum();
     let mut rows: Vec<Row> = groups
         .iter()
@@ -248,7 +250,10 @@ pub fn split(records: &[Record], by: Dimension, prices: &RequestPrices) -> Split
             let mut lat: Vec<f64> = rs.iter().map(|r| crate::signals::took_ms(r)).collect();
             lat.sort_by(f64::total_cmp);
             let errors = rs.iter().filter(|r| r.is_error() && !is_miss(r)).count();
-            let w = waited.get(&(*other, key.clone())).copied().unwrap_or(0.0);
+            let (w, program) = waited
+                .get(&(*other, key.clone()))
+                .copied()
+                .unwrap_or_default();
             let cost: f64 = rs.iter().map(|r| price(r, prices)).sum();
             Row {
                 key: key.clone(),
@@ -260,6 +265,7 @@ pub fn split(records: &[Record], by: Dimension, prices: &RequestPrices) -> Split
                 p95_ms: timed.then(|| percentile(&lat, 0.95)),
                 p99_ms: timed.then(|| percentile(&lat, 0.99)),
                 waited_ms: w / 1000.0,
+                program_ms: program / 1000.0,
                 share: if busy_us > 0.0 { w / busy_us } else { 0.0 },
                 cost,
                 cost_share: if total_cost > 0.0 {
@@ -376,7 +382,7 @@ fn sentence(
             (Some(t), _) => {
                 let in_top = |i: usize| keys[i] == t.key;
                 let slow_in_top: Vec<usize> = (0..records.len())
-                    .filter(|&i| in_top(i) && records[i].latency_ms >= slow_at)
+                    .filter(|&i| in_top(i) && crate::signals::took_ms(&records[i]) >= slow_at)
                     .collect();
                 let mut said = vec![place(by, &t.key)];
                 let mut n = slow_in_top.len();

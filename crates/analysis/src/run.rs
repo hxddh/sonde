@@ -169,10 +169,78 @@ pub fn git_stamp(dir: &Path) -> Option<GitStamp> {
     })
 }
 
-/// A run's header alone, from its first line (compressed or not).
+/// A run's header alone, from its first line (compressed or not). A command
+/// asks the same runs more than once (which was before this one, which are of
+/// its program), of thousands where a machine has recorded so many: one read
+/// is remembered while its file is as it was, and was not written just now
+/// (a second writing may leave the same length and time).
 pub fn read_header(path: &Path) -> Option<RunHeader> {
-    let mut lines = Lines::open(path).ok()?;
-    serde_json::from_slice(lines.line().ok()??).ok()
+    use std::collections::HashMap;
+    use std::time::{Duration, SystemTime};
+    type Read = HashMap<std::path::PathBuf, (u64, SystemTime, Option<RunHeader>)>;
+    static READ: std::sync::LazyLock<parking_lot::Mutex<Read>> =
+        std::sync::LazyLock::new(Default::default);
+    let is = std::fs::metadata(path).ok()?;
+    let written = is
+        .modified()
+        .ok()
+        .filter(|t| t.elapsed().is_ok_and(|ago| ago > Duration::from_secs(2)));
+    if let Some(written) = written
+        && let Some((len, at, header)) = READ.lock().get(path)
+        && (*len, *at) == (is.len(), written)
+    {
+        return header.clone();
+    }
+    let header = first_line(path).and_then(|line| serde_json::from_slice(&line).ok());
+    if let Some(written) = written {
+        let mut read = READ.lock();
+        if read.len() >= 10_000 {
+            read.clear();
+        }
+        read.insert(path.to_path_buf(), (is.len(), written, header.clone()));
+    }
+    header
+}
+
+/// The runs at `paths` whose header can be read, each with it, in their
+/// order: of a folder that knows thousands (each run an agent wrote with
+/// `-o` is one), read a part a processor at once.
+pub fn read_headers(paths: Vec<std::path::PathBuf>) -> Vec<(std::path::PathBuf, RunHeader)> {
+    let of = |paths: &[std::path::PathBuf]| -> Vec<_> {
+        let read = |p: &std::path::PathBuf| Some((p.clone(), read_header(p)?));
+        paths.iter().filter_map(read).collect()
+    };
+    const WORTH: usize = 200;
+    let at_once = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
+    if paths.len() < WORTH || at_once == 1 {
+        return of(&paths);
+    }
+    std::thread::scope(|s| {
+        let parts: Vec<_> = paths
+            .chunks(paths.len().div_ceil(at_once))
+            .map(|part| s.spawn(|| of(part)))
+            .collect();
+        parts
+            .into_iter()
+            .flat_map(|p| p.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+            .collect()
+    })
+}
+
+/// A run's first line alone: no more of the file is read, or decompressed,
+/// than a block (a run's own reader, [`Lines`], takes a megabyte at once).
+fn first_line(path: &Path) -> Option<Vec<u8>> {
+    let mut file = BufReader::with_capacity(4 << 10, File::open(path).ok()?);
+    let gz = file.fill_buf().ok()?.starts_with(&[0x1f, 0x8b]);
+    let mut line = Vec::new();
+    // (what an unreadable end leaves is judged by whether it parses)
+    let _ = if gz {
+        let whole = flate2::bufread::MultiGzDecoder::new(file);
+        BufReader::with_capacity(4 << 10, whole).read_until(b'\n', &mut line)
+    } else {
+        file.read_until(b'\n', &mut line)
+    };
+    Some(line)
 }
 
 /// A run's first line as it is written (what tells one recording from
@@ -1471,20 +1539,23 @@ impl RunFile {
         // ids name records everywhere (operations, findings, the inspector): a
         // file joined from two recordings repeats them, so number them afresh,
         // in the file's order
-        let mut seen = std::collections::HashSet::with_capacity(records.len());
-        let afresh = !records.iter().all(|r| seen.insert(r.id));
-        drop(seen);
+        let afresh = !records.is_sorted_by(|a, b| a.id < b.id) && {
+            let mut seen = std::collections::HashSet::with_capacity(records.len());
+            !records.iter().all(|r| seen.insert(r.id))
+        };
         if afresh {
             for (i, r) in records.iter_mut().enumerate() {
                 r.id = i as u64 + 1;
             }
         }
         let mut calls = paired(&mut records, calls, live);
-        calls.contents = mark_contents(&mut records, &tags, live);
-        drop(tags);
-        if keep.lean() {
-            crate::moved::mark(&mut records, held);
+        let lean = keep.lean();
+        crate::at_once::parts! { records.len();
+            contents = contents_of(&records, tags.concat(), live);
+            moved = lean.then(|| crate::moved::marks(&records, held));
         }
+        calls.contents = contents.mark(&mut records);
+        crate::moved::put(&mut records, moved.unwrap_or_default());
         in_send_order(&mut records);
         vitals.settle();
         vitals.name_callers(&mut records);
@@ -1853,11 +1924,12 @@ impl Contents {
 /// which one each said ([`CONTENT_HEADER`]): the ETags kept, no two objects'
 /// reads would share their headers (D-228). `tags`: each record's [`tag_of`], in
 /// blocks. One sort of the reads' places, four bytes each.
-fn mark_contents(records: &mut [Record], tags: &[Vec<u32>], live: bool) -> Contents {
+fn contents_of(records: &[Record], tags: Vec<u32>, live: bool) -> ContentsOf {
     let mut out = Contents::default();
-    let tags: Vec<u32> = tags.concat();
-    let mut reads: Vec<u32> = (0..tags.len() as u32)
+    // (half of each object's hash, and its names where two are alike)
+    let mut reads: Vec<(u32, u32)> = (0..tags.len() as u32)
         .filter(|i| tags[*i as usize] != 0)
+        .map(|i| (object_hash(&records[i as usize]) as u32, i))
         .collect();
     let object = |i: &u32| {
         let r = &records[*i as usize];
@@ -1868,14 +1940,18 @@ fn mark_contents(records: &mut [Record], tags: &[Vec<u32>], live: bool) -> Conte
             version.map(|(_, v)| v.as_str()),
         )
     };
-    reads.sort_unstable_by(|a, b| object(a).cmp(&object(b)).then(a.cmp(b)));
+    reads.sort_unstable_by(|a, b| {
+        (a.0.cmp(&b.0))
+            .then_with(|| object(&a.1).cmp(&object(&b.1)))
+            .then(a.1.cmp(&b.1))
+    });
     // (each read's own number written over its tag: 0 for an object of one)
     let mut nth = tags;
-    for of in reads.chunk_by(|a, b| object(a) == object(b)) {
-        let first = nth[of[0] as usize];
-        let differ = of.iter().any(|i| nth[*i as usize] != first);
+    for of in reads.chunk_by(|a, b| a.0 == b.0 && object(&a.1) == object(&b.1)) {
+        let first = nth[of[0].1 as usize];
+        let differ = of.iter().any(|(_, i)| nth[*i as usize] != first);
         let mut said = Said::of(first);
-        for i in of {
+        for (_, i) in of {
             let at = &mut nth[*i as usize];
             *at = if differ {
                 said.nth(*at).map_or(1, |(n, _)| n)
@@ -1884,21 +1960,33 @@ fn mark_contents(records: &mut [Record], tags: &[Vec<u32>], live: bool) -> Conte
             };
         }
         if live {
-            out.0.insert(object_hash(&records[of[0] as usize]), said);
+            out.0.insert(object_hash(&records[of[0].1 as usize]), said);
         }
     }
-    drop(reads);
-    for (r, n) in records.iter_mut().zip(nth).filter(|(_, n)| *n != 0) {
-        mark_content(r, n);
-    }
-    out
+    ContentsOf { nth, out }
 }
 
-/// [`mark_contents`] of a run read whole, before its ETags go (a page that
+/// Each read's content among its object's, by its place ([`contents_of`]):
+/// told while the records are only looked at, then written on them.
+struct ContentsOf {
+    nth: Vec<u32>,
+    out: Contents,
+}
+
+impl ContentsOf {
+    fn mark(self, records: &mut [Record]) -> Contents {
+        for (r, n) in records.iter_mut().zip(self.nth).filter(|(_, n)| *n != 0) {
+            mark_content(r, n);
+        }
+        self.out
+    }
+}
+
+/// [`contents_of`] of a run read whole, before its ETags go (a page that
 /// is handed on).
 pub(crate) fn mark_contents_of(records: &mut [Record]) {
-    let tags = vec![records.iter().map(content_tag).collect()];
-    mark_contents(records, &tags, false);
+    let tags = records.iter().map(content_tag).collect();
+    contents_of(records, tags, false).mark(records);
 }
 
 /// A record as [`Keep::Analysis`] keeps it.
@@ -1991,7 +2079,7 @@ fn parse_block(bytes: &[u8], keep: Keep) -> Block {
         }
         // a lean read's call id is never made: one of its own each, it is
         // hashed from the line and the record holds none ([`take_call`])
-        // (nor its ETag: what differs of it is marked, [`mark_contents`])
+        // (nor its ETag: what differs of it is marked, [`contents_of`])
         let (mut call, mut tag, mut held, mut length) = (0, 0, 0, None);
         let mut said = 0;
         let read = if keep.lean() {
@@ -2125,6 +2213,7 @@ fn read_blocks(
     all: &mut Gathered,
 ) -> Result<Option<String>, ReadError> {
     use std::sync::mpsc;
+    sonde_heap::give_back();
     // so many blocks are held at once, from their reading to their gathering,
     // however long one of them takes: what a thread let go of is kept for it
     // by the allocator, and is no use to what comes after the reading (47.0:

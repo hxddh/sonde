@@ -398,14 +398,18 @@ pub(super) fn passed_over(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>)
             o.read = true;
         }
     }
+    // (by name: a place's are side by side, not looked for among all of them)
+    let mut came: Vec<(At, Came)> = came.into_iter().filter(|(_, o)| o.once).collect();
+    came.sort_unstable_by_key(|(at, _)| *at);
     let mut passed: BTreeMap<At, u64> = BTreeMap::new();
     let mut ids: BTreeSet<u64> = BTreeSet::new();
     'places: for ((b, prefix), all) in &mut rounds {
         all.sort_unstable();
         let write = |o: &Came| &records[o.write as usize];
-        let mut here: Vec<(&str, &Came)> = came
+        let from = came.partition_point(|(at, _)| *at < (*b, *prefix));
+        let mut here: Vec<(&str, &Came)> = came[from..]
             .iter()
-            .filter(|((cb, k), o)| cb == b && k.starts_with(*prefix) && o.once)
+            .take_while(|((cb, k), _)| cb == b && k.starts_with(*prefix))
             .map(|((_, k), o)| (*k, o))
             .collect();
         here.sort_by_key(|(k, o)| (end_us(write(o)), *k));

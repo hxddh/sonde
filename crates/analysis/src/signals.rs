@@ -12,6 +12,9 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap};
 
+use std::sync::{Arc, OnceLock};
+
+use parking_lot::Mutex;
 use reqlog::Record;
 use serde::Serialize;
 
@@ -467,9 +470,17 @@ pub const RETRY_WINDOW_US: i64 = 60_000_000;
 /// Under this a steady wait is an SDK's fixed backoff, not a program's poll.
 const POLL_MIN_US: i64 = 200_000;
 
-/// A request's time as it is taken everywhere here: never negative, never
+/// How long the store took over a request, as every table, chart and percentile
+/// takes it: its time ([`whole_ms`]) less what of it waited for the program
+/// ([`crate::profile::program_share`]; 53.0: a body the program was slow to
+/// send was the store's latency).
+pub fn took_ms(r: &Record) -> f64 {
+    whole_ms(r) * (1.0 - crate::profile::program_share(r))
+}
+
+/// A request's own time, start to end: never negative, never
 /// past a day ([`reqlog::MAX_LATENCY_MS`]), as its span on the timeline is.
-pub(crate) fn took_ms(r: &Record) -> f64 {
+pub(crate) fn whole_ms(r: &Record) -> f64 {
     if r.latency_ms.is_finite() {
         r.latency_ms.clamp(0.0, reqlog::MAX_LATENCY_MS)
     } else {
@@ -494,7 +505,7 @@ pub(crate) fn request_name(r: &Record) -> String {
 /// or was never sent again, is one, counted once, by its last attempt.
 pub fn gave_up(records: &[Record]) -> Vec<bool> {
     let mut failed: Vec<bool> = records.iter().map(is_failure).collect();
-    for (failure, _) in retry_links(records) {
+    for &(failure, _) in retry_links(records).iter() {
         failed[failure] = false;
     }
     failed
@@ -520,7 +531,48 @@ pub fn retries(records: &[Record]) -> u64 {
 /// failing, not an SDK backing off: none of those is a retry. (An SDK set
 /// to wait a fixed fifth of a second or more between three attempts reads
 /// as that poll; the SDKs' own backoff grows or is jittered.)
-pub(crate) fn retry_links(records: &[Record]) -> Vec<(usize, usize)> {
+///
+/// Worked out once a run while it is [`held`].
+pub(crate) fn retry_links(records: &[Record]) -> Arc<Vec<(usize, usize)>> {
+    let of = at(records);
+    let held = (HELD.lock().iter())
+        .find(|(a, _)| *a == of)
+        .map(|(_, links)| links.clone());
+    match held {
+        Some(links) => links.get_or_init(|| Arc::new(links_of(records))).clone(),
+        None => Arc::new(links_of(records)),
+    }
+}
+
+type Links = Arc<OnceLock<Arc<Vec<(usize, usize)>>>>;
+
+/// The runs being analysed, by where their records are.
+static HELD: Mutex<Vec<((usize, usize), Links)>> = Mutex::new(Vec::new());
+
+fn at(records: &[Record]) -> (usize, usize) {
+    (records.as_ptr() as usize, records.len())
+}
+
+/// Holds what is worked out of a run once ([`retry_links`], asked for by ten
+/// of an analysis's steps) while its records are borrowed: nothing moves or
+/// changes them meanwhile.
+pub(crate) struct Held<'a>(&'a [Record], Links);
+
+pub(crate) fn held(records: &[Record]) -> Held<'_> {
+    let links = Links::default();
+    HELD.lock().push((at(records), links.clone()));
+    Held(records, links)
+}
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        let of = at(self.0);
+        HELD.lock()
+            .retain(|(a, l)| *a != of || !Arc::ptr_eq(l, &self.1));
+    }
+}
+
+fn links_of(records: &[Record]) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
     // only the places a failure was at are named: naming every request of a
     // large run would cost more than the rest of this pass
@@ -888,10 +940,7 @@ pub fn signals_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
     let mut counts = ErrorCounts::default();
     let (mut up_bytes, mut down_bytes, mut retries_total) = (0u64, 0u64, 0u64);
     let mut ops: BTreeMap<&str, Op> = BTreeMap::new();
-    let (mut fb_sum, mut fb_of) = (0f64, 0f64);
     let (mut sent, mut received) = (SizeHist::new(), SizeHist::new());
-    let mut moved: BTreeMap<(&str, usize), Vec<f64>> = BTreeMap::new();
-    let mut moved_all: Vec<f64> = Vec::new();
     let mut statuses: BTreeMap<(Option<u16>, Option<&str>), StatusRow> = BTreeMap::new();
     let mut amount = 0f64;
     let mut spans: Vec<(i64, i64)> = Vec::new();
@@ -899,7 +948,7 @@ pub fn signals_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
     let links = retry_links(records);
     let mut sent_again = vec![false; records.len()];
     let mut followed = vec![false; records.len()];
-    for &(failure, retry) in &links {
+    for &(failure, retry) in links.iter() {
         sent_again[retry] = true;
         followed[failure] = true;
     }
@@ -912,16 +961,16 @@ pub fn signals_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
         .iter()
         .zip(&followed)
         .filter(|(_, f)| **f)
-        .map(|(r, _)| took_ms(r))
+        .map(|(r, _)| whole_ms(r))
         .sum();
 
     for (at, r) in records.iter().enumerate() {
         let Some(tl) = &tl else { break };
         let i = tl.bin_of(r);
         let s = start_us(r);
-        let latency_ms = took_ms(r);
+        let at_store_ms = took_ms(r);
         n[i] += 1.0;
-        took[filled[i]] = latency_ms;
+        took[filled[i]] = at_store_ms;
         filled[i] += 1;
 
         let (u, d) = (
@@ -979,40 +1028,6 @@ pub fn signals_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
         op.requests += 1;
         op.billed += usize::from(crate::profile::billed(r));
         op.cost += cost;
-        if let Some(fb) = r.first_byte_ms.get().filter(|_| timed) {
-            let fb = if fb.is_finite() {
-                fb.clamp(0.0, reqlog::MAX_LATENCY_MS)
-            } else {
-                0.0
-            };
-            let whole = latency_ms.max(fb);
-            let of = |ms: f32, most: f64| if ms > 0.0 { (ms as f64).min(most) } else { 0.0 };
-            let (sending, taking) = (of(r.waited.sending, fb), of(r.waited.taking, whole - fb));
-            op.first_byte.push(fb - sending);
-            op.rest.push(whole - fb - taking);
-            op.program.push(sending + taking);
-            fb_sum += fb - sending;
-            fb_of += whole;
-        }
-
-        // a transfer: the body the operation is about, when it arrived whole
-        let body = match r.kind.as_str() {
-            "GetObject" | "GetPart" => r.response_bytes,
-            "PutObject" | "UploadPart" => r.request_bytes,
-            _ => None.into(),
-        };
-        if let Some(b) = body.get().filter(|b| *b >= TRANSFER_MIN)
-            && latency_ms > 0.0
-            && !r.is_error()
-        {
-            let rate = b as f64 / MIB / (latency_ms / 1000.0);
-            moved
-                .entry((r.kind.as_str(), size_bucket(b)))
-                .or_default()
-                .push(rate);
-            moved_all.push(rate);
-        }
-
         let at = (s - t0) as f64 / 1000.0 + start_ms;
         let code = r.rare().error_body.as_deref().and_then(s3_code);
         let row = statuses
@@ -1047,6 +1062,7 @@ pub fn signals_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
     }
     // (the slices' times are every request's: the whole run's, once the slices are done)
     let whole = bands(&mut took);
+    drop(took);
     let (whole50, whole95, whole99) = (
         timed.then_some(whole.0),
         timed.then_some(whole.1),
@@ -1101,6 +1117,36 @@ pub fn signals_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
         level -= 1;
     }
 
+    // the parts of each request's time, now that the lists above are let go
+    // (all of them at once were 56 bytes a request)
+    let (mut fb_sum, mut fb_of) = (0f64, 0f64);
+    for r in records.iter().filter(|_| tl.is_some() && timed) {
+        if let (Some(fb), Some(op)) = (r.first_byte_ms.get(), ops.get_mut(r.kind.as_str())) {
+            let latency_ms = whole_ms(r);
+            let fb = if fb.is_finite() {
+                fb.clamp(0.0, reqlog::MAX_LATENCY_MS)
+            } else {
+                0.0
+            };
+            let whole = latency_ms.max(fb);
+            // (none of a failure's: [`crate::profile::program_share`])
+            let waited = crate::profile::program_share(r) > 0.0;
+            let of = |ms: f32, most: f64| {
+                if waited && ms > 0.0 {
+                    (ms as f64).min(most)
+                } else {
+                    0.0
+                }
+            };
+            let (sending, taking) = (of(r.waited.sending, fb), of(r.waited.taking, whole - fb));
+            op.first_byte.push(fb - sending);
+            op.rest.push(whole - fb - taking);
+            op.program.push(sending + taking);
+            fb_sum += fb - sending;
+            fb_of += whole - sending - taking;
+        }
+    }
+
     // a run too short to have a second in has totals, not rates
     let short = wall_ms < SHORT_MS;
     let seconds = (!short).then_some(wall_ms / 1000.0);
@@ -1137,6 +1183,30 @@ pub fn signals_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
             .then(a.kind.cmp(&b.kind))
     });
     kinds.sort_by(|a, b| b.count.cmp(&a.count).then(a.kind.cmp(&b.kind)));
+
+    // and what its body moved a second, once those are
+    let mut moved: BTreeMap<(&str, usize), Vec<f64>> = BTreeMap::new();
+    let mut moved_all: Vec<f64> = Vec::new();
+    for r in records.iter().filter(|_| tl.is_some()) {
+        let at_store_ms = took_ms(r);
+        // a transfer: the body the operation is about, when it arrived whole
+        let body = match r.kind.as_str() {
+            "GetObject" | "GetPart" => r.response_bytes,
+            "PutObject" | "UploadPart" => r.request_bytes,
+            _ => None.into(),
+        };
+        if let Some(b) = body.get().filter(|b| *b >= TRANSFER_MIN)
+            && at_store_ms > 0.0
+            && !r.is_error()
+        {
+            let rate = b as f64 / MIB / (at_store_ms / 1000.0);
+            moved
+                .entry((r.kind.as_str(), size_bucket(b)))
+                .or_default()
+                .push(rate);
+            moved_all.push(rate);
+        }
+    }
 
     let mut statuses: Vec<StatusRow> = statuses.into_values().collect();
     statuses.sort_by(|a, b| {

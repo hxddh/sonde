@@ -6,7 +6,7 @@
 import { bytes, count, duration, factor, percent, rate, transfer } from "./format";
 import { type Key, t } from "./i18n";
 import { causeSaid } from "./phrases";
-import type { RunView, Signals } from "./types";
+import type { RecordSummary, RunView, Signals } from "./types";
 
 export type SignalId = "rate" | "errors" | "latency" | "bytes" | "inFlight";
 
@@ -25,6 +25,20 @@ export interface SignalTile {
   kind: "bars" | "steps" | "line";
   /** What the header says beside its figure, in the same line (the errors': the share that found nothing). */
   aside?: string;
+}
+
+/** What of a request's time waited for the program, in ms: its body to come (`sending`), its answer to be taken; none of
+ * a failure's or of one sonde answered (as crates/analysis/src/profile.rs `program_share`). */
+export function programsOf(r: Pick<RecordSummary, "status" | "latencyMs"> & Partial<RecordSummary>): { sending: number; taking: number } {
+  if (r.injected || r.errorIn2xx || r.status === null || (r.status >= 400 && r.status !== 404)) return { sending: 0, taking: 0 };
+  const first = Math.min(r.firstByteMs ?? r.latencyMs, r.latencyMs);
+  return { sending: Math.min(r.sendingMs ?? 0, first), taking: Math.min(r.takingMs ?? 0, r.latencyMs - first) };
+}
+
+/** How long the store took over a request, as every table and chart takes it (53.0). */
+export function tookMs(r: Parameters<typeof programsOf>[0]): number {
+  const p = programsOf(r);
+  return Math.max(0, r.latencyMs - p.sending - p.taking);
 }
 
 /** Under this many requests a percentile is of too few to be told from its

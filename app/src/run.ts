@@ -8,7 +8,7 @@ import { announce, batch, effect, lifecycle, Notifications, platform, signal } f
 import { isAvailable, Tray, Window } from "nsh/desktop";
 import { t } from "./i18n";
 import { api, asError } from "./native";
-import { area, go, notify, openRun, report, runsChanged, shownRun, wasRead } from "./store";
+import { againOnOpen, area, findingOnOpen, go, notify, openRun, report, runsChanged, shownRun, wasRead } from "./store";
 import type { Confirmed, RunEvent, RunResult } from "./types";
 import { iconSvg } from "./ui/icon";
 import { programOf, scrubCommand } from "./ui/runview";
@@ -175,7 +175,9 @@ async function tellTheUser(r: RunResult, cmd: string, killed: boolean) {
     // asked for when the run began (something the user did), not now
     if ((await Notifications.permission()) !== "granted") return;
     // the run in the id: pressed after the app was quit, it still opens that run
-    await Notifications.show({ id: `${NOTIFY}${r.path}`, title: t("run.notifyTitle", { command: programOf(cmd) ?? scrubCommand(cmd) }), body });
+    // (what is worth doing next, where the system shows buttons; a press beside them opens the run)
+    const actions = [...(v.diagnoses?.length ? [{ id: FINDINGS, label: t("run.notifyFindings") }] : []), { id: AGAIN, label: t("runs.runAgain") }];
+    await Notifications.show({ id: `${NOTIFY}${r.path}`, title: t("run.notifyTitle", { command: programOf(cmd) ?? scrubCommand(cmd) }), body, actions });
     if (lifecycle() === "active") await Notifications.setBadge(0).catch(() => {});
   } catch {
     // no notifications here (an unbundled app): the screen says it
@@ -356,6 +358,9 @@ export function input(data: string) {
 }
 
 const NOTIFY = "sonde-run:";
+/** The buttons of a run's notification: its first finding, and its command once more. */
+const FINDINGS = "findings";
+const AGAIN = "again";
 
 /** The first run asks once whether sonde may say when a run ends (the
  * system asks only when the user did something; starting a run is that). */
@@ -365,11 +370,21 @@ function askToNotify() {
     .catch(() => {});
 }
 
+export function pressed(path: string, action: string | null | undefined, open: (path: string) => void) {
+  batch(() => {
+    if (action === FINDINGS) findingOnOpen.set({ path, index: 0 });
+    if (action === AGAIN) againOnOpen.set(path);
+    open(path);
+  });
+}
+
 /** A pressed notification opens the run it told of (the one that
- * started the app too); the badge goes as the window comes back. */
+ * started the app too), its button on what it names; the badge goes as the window comes back. */
 export function followNotifications(open: (path: string) => void) {
   try {
-    Notifications.on("press", ({ id }) => id.startsWith(NOTIFY) && open(id.slice(NOTIFY.length)));
+    Notifications.on("press", ({ id, action }) => {
+      if (id.startsWith(NOTIFY)) pressed(id.slice(NOTIFY.length), action, open);
+    });
   } catch {
     // no notifications here
   }

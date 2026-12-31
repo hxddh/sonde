@@ -115,6 +115,34 @@ export async function runView(app: App) {
   await app.waitFor("id:run-summary", { timeout: 10000 });
   // (a program started here: its run opens as it starts; read once it has ended)
   await app.waitFor("id:run-stop", { state: "gone", timeout: 60000 });
+  await tabsStand(app);
+}
+
+/** Waits until an ended run's tabs stand where they stay. One that printed nothing loses its Output once its lines are
+ * read, and the tabs after it move into its place: a press begun just then ends beside the tab and is none (53.0, one
+ * run of the tests in ten under load). */
+async function tabsStand(app: App) {
+  await app.waitUntil(() => !(app.shows("id:run-pane-mode-output") && app.accessibility("id:run-pane-mode-output")?.selected && !app.shows("id:output")), { timeout: slow(10000) });
+  const at = () => app.layout("id:run-pane-mode-runs")?.x;
+  for (let n = 0, was = at(); n < 20; n++) {
+    await app.wait(100);
+    if (at() === was) return;
+    was = at();
+  }
+}
+
+/** Presses Run again and waits until the run it began is the one shown, ended. Its file is in the list before the app hears
+ * that it has begun, and until then the run before stands there, ended, and takes a press meant for the new one (the
+ * nightly's Windows, 2026-12-28; again in 53.0). What tells the two: from the press to the run's end something is at work,
+ * and Run again is not the screen's primary. */
+export async function againToItsEnd(app: App) {
+  const { api } = await import("../src/native");
+  const colour = () => (app.shows("id:run-again") ? (app.viewStyle("id:run-again")?.backgroundColor ?? null) : null);
+  await app.waitUntil(() => colour() !== null, { timeout: 10000 });
+  const [primary, before] = [colour(), api.runs.list().length];
+  await app.press("id:run-again");
+  await app.waitUntil(() => api.runs.list().length > before && colour() === primary && !app.shows("id:run-0 >> label:Live"), { timeout: slow(30000) });
+  await tabsStand(app);
 }
 
 /** A run's command besides its one primary (Try under faults…, Compare… and its On another store…): behind its header's `⋯`,

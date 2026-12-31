@@ -21,7 +21,11 @@
       "properties": {
         "waitingMs": {
           "type": "number",
-          "description": "Time with any request in flight."
+          "description": "Waiting for the store: the time with a request in flight, less what of it requests waited for the program (53.0: with it). `byKind`'s `waitedMs` add up to it."
+        },
+        "inFlightMs": {
+          "type": "number",
+          "description": "Time with any request in flight (53.0)."
         },
         "wallMs": {
           "type": "number",
@@ -49,6 +53,7 @@
       },
       "required": [
         "waitingMs",
+        "inFlightMs",
         "wallMs",
         "peakInFlight",
         "p50Ms",
@@ -398,13 +403,18 @@
         },
         "waitingMs": {
           "type": "number",
-          "description": "Time with one of these in flight."
+          "description": "Time with one of these at the store."
         },
         "waitedMs": {
-          "type": "number"
+          "type": "number",
+          "description": "The program's waiting for the store that was theirs: attributed, the kinds add up to `waitingMs`."
         },
         "share": {
           "type": "number"
+        },
+        "programMs": {
+          "type": "number",
+          "description": "What these waited for the program (their bodies to come, their answers to be taken), attributed alike: not in `waitedMs`, nor in the latencies here (53.0)."
         },
         "p50Ms": {
           "type": "number"
@@ -3069,7 +3079,7 @@
         },
         "ms": {
           "type": "number",
-          "description": "Their time, added up."
+          "description": "Their time at the store, added up."
         },
         "firstByteMs": {
           "type": "number",
@@ -3081,7 +3091,7 @@
         },
         "programMs": {
           "type": "number",
-          "description": "Waiting for the program, to send a body or to take an answer (52.0)."
+          "description": "Besides `ms` (52.0: in it), waiting for the program, to send a body or to take an answer (52.0)."
         },
         "failedMs": {
           "type": "number",

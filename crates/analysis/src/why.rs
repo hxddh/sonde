@@ -331,7 +331,7 @@ pub(crate) fn kinds(
                 e.records
                     .iter()
                     .filter_map(|id| by_id.get(id))
-                    .map(|r| r.latency_ms as f32),
+                    .map(|r| crate::signals::took_ms(r) as f32),
             ),
         }
         k.requests += e.records.len();
@@ -1201,63 +1201,77 @@ pub(crate) fn why(
             ..Default::default()
         };
     }
-    let order = crate::order::order(records, chains, by_id);
     let (from, start, to) = span(records, header, vitals);
-    let gaps = gaps(records, from, to);
-    let walked = Walked::of(&gaps, vitals, from, to);
-    let waits = at_store_ms(records, waits, &gaps, to - from);
-    let whole = crate::whole::whole(records, &walked, vitals, start);
-    let paths = crate::whole::paths(records, &waits, prices, &walked);
-    let went = crate::whole::went(
-        &walked,
-        records,
-        &waits,
-        (&kinds, &kind_of),
-        episodes,
-        by_id,
-    );
-    // (each let go once it is done with: 8 MB, and 4 below, at a million)
-    drop(waits);
-    let told = vitals.says_doing().then(|| walked.worked());
-    drop(walked);
-    let own = header
-        .program_ms
-        .and_then(|_| own(&gaps, vitals, from, to, told))
-        .filter(|o| o.computing_ms.is_some());
-    let (lines, spans) = lines(records, &gaps, vitals);
-    let timeline = timeline(
-        records,
-        episodes,
-        &kind_of,
-        by_id,
-        (from, start, to),
-        &lines,
-        &spans,
-        vitals,
-    );
-    let mut kind_at = vec![-1; records.len()];
-    for (e, kind) in episodes.iter().zip(&kind_of) {
-        for r in e.records.iter().filter_map(|id| by_id.get(id)) {
-            // (`by_id` holds records of this very list)
-            let at = (std::ptr::from_ref(r) as usize - records.as_ptr() as usize)
-                / std::mem::size_of::<Record>();
-            kind_at[at] = *kind;
-        }
+    // (what does not hang on another step's, the longest first)
+    crate::at_once::parts! { records.len();
+        origins [20] = crate::origins::origins(records, start);
+        laid = {
+            let gaps = gaps(records, from, to);
+            let walked = Walked::of(&gaps, vitals, from, to);
+            let waits = at_store_ms(records, waits, &gaps, to - from);
+            let whole = crate::whole::whole(records, &walked, vitals, start);
+            let paths = crate::whole::paths(records, &waits, prices, &walked);
+            let went = crate::whole::went(
+                &walked,
+                records,
+                &waits,
+                (&kinds, &kind_of),
+                episodes,
+                by_id,
+            );
+            // (each let go once it is done with: 8 MB, and 4 below, at a million)
+            drop(waits);
+            let told = vitals.says_doing().then(|| walked.worked());
+            drop(walked);
+            let own = header
+                .program_ms
+                .and_then(|_| own(&gaps, vitals, from, to, told))
+                .filter(|o| o.computing_ms.is_some());
+            let (lines, spans) = lines(records, &gaps, vitals);
+            let timeline = timeline(
+                records,
+                episodes,
+                &kind_of,
+                by_id,
+                (from, start, to),
+                &lines,
+                &spans,
+                vitals,
+            );
+            (whole, paths, went, own, lines, timeline)
+        };
+        order = crate::order::order(records, chains, by_id);
+        data [6] = crate::used::used(records);
+        batches = crate::detect::batch_deletes(records);
+        kind_at [8] = {
+            let mut kind_at = vec![-1; records.len()];
+            for (e, kind) in episodes.iter().zip(&kind_of) {
+                for r in e.records.iter().filter_map(|id| by_id.get(id)) {
+                    // (`by_id` holds records of this very list)
+                    let at = (std::ptr::from_ref(r) as usize - records.as_ptr() as usize)
+                        / std::mem::size_of::<Record>();
+                    kind_at[at] = *kind;
+                }
+            }
+            kind_at
+        };
+        over [5] = crate::over::over(records);
+        aftermath = crate::aftermath::aftermath(records, header.program_exit);
     }
-    // (let go first: of a million requests, what the path needs is no more
-    // than what the steps before held)
-    drop((spans, gaps));
-    let critical = crate::critical::critical(records, &kinds, &kind_at, (from, start, to));
+    let (whole, paths, went, own, lines, timeline) = laid;
     let wall_ms = (to - from) as f64 / 1000.0;
-    let batches = crate::detect::batch_deletes(records);
-    let taken = crate::taken::taken(records, &batches);
-    let folders = crate::came::came(records, &batches);
-    let premises = crate::premises::premises(records, &batches, &folders, start);
-    let lineage = crate::lineage::lineage(records, &batches, start);
-    drop(batches);
+    crate::at_once::parts! { records.len();
+        rests [6] = crate::premises::rests(records, &batches);
+        folders [13] = crate::came::came(records, &batches);
+        lineage [14] = crate::lineage::lineage(records, &batches, start);
+        taken = crate::taken::taken(records, &batches);
+        publishing [6] = crate::publish::publishing(records, start);
+        history [6] = crate::history::history(records, start);
+        retries = crate::retried::retried(records, &kinds, &kind_at, prices, wall_ms);
+        critical [8] = crate::critical::critical(records, &kinds, &kind_at, (from, start, to));
+    }
+    let premises = crate::premises::premises(records, rests, &folders, start);
     let came = crate::came::told(records, folders, start);
-    let retries = crate::retried::retried(records, &kinds, &kind_at, prices, wall_ms);
-    drop(kind_at);
     Why {
         kinds,
         own,
@@ -1267,13 +1281,13 @@ pub(crate) fn why(
         paths,
         critical,
         retries,
-        data: crate::used::used(records),
+        data,
         order,
-        publishing: crate::publish::publishing(records, start),
-        history: crate::history::history(records, start),
-        origins: crate::origins::origins(records, start),
-        aftermath: crate::aftermath::aftermath(records, header.program_exit),
-        over: crate::over::over(records),
+        publishing,
+        history,
+        origins,
+        aftermath,
+        over,
         came,
         premises,
         lineage,
@@ -1379,7 +1393,7 @@ pub(crate) fn at_store(
     };
     let wall = r.wall_ms + r.longer_by(&far)?;
     let inside = crate::profile::program_in_ms(r.records.iter().zip(&r.waits));
-    let own = (r.wall_ms - r.profile.waiting_ms + inside).max(0.0);
+    let own = (r.wall_ms - r.profile.in_flight_ms + inside).max(0.0);
     let waiting = (wall - own).max(0.0);
     let peak = r.profile.peak_in_flight.max(1);
     let all: f64 = (0..r.records.len()).map(far).sum();

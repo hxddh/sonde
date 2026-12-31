@@ -10,7 +10,7 @@ import { change, clock, count, date, duration, factor, middle, percent, shortKey
 import { lang, t } from "../i18n";
 import { episodeNotes, episodeTitle, observationSaving, observationText, observationWhy, said as saidArg, say } from "../phrases";
 import { Chart, EvidencePicture, evidenceLegend, Legend, stragglersOf, timed, Waterfall } from "./plots";
-import { type SignalId, type SignalTile, signalsOf, signalTiles } from "../signals";
+import { type SignalId, type SignalTile, signalsOf, signalTiles, tookMs } from "../signals";
 import type { Operations } from "../operations";
 import type { Diagnosis, EngineSetting, EpisodeRow, Fix, FindingChange, LogLine, ModelRange, Observation, RecordSummary, RunChange, RunView, SinceLast } from "../types";
 import { Icon } from "./icon";
@@ -895,15 +895,14 @@ export const followsEnd = (total: number, known: number, endSeen: number): boole
 const opsWidths = { bar: rememberedSize("ops.bar", 150), notes: rememberedSize("ops.notes", 320) };
 const kept = (key: keyof typeof opsWidths, fallback: number) => untracked(() => opsWidths[key].size()) || fallback;
 
-/** The operations as a table to paste (tab-separated), in the order given:
+/** The operations as a table to paste, its titles first, in the order given:
  * figures as plain numbers in one unit each, named in the column's title —
  * what the table shows ("840 ms", "2.35 s") would not sort or sum. */
-export function operationsText(view: RunView, rows: EpisodeRow[]): string {
-  const plain = (s: string) => s.replace(/[\t\r\n]+/g, " ");
+export function operationsRows(view: RunView, rows: EpisodeRow[]): string[][] {
   const head = [t("column.time"), t("column.operation"), t("column.requests"), t("runs.tookMs"), t("column.notes")];
   // plain numbers on purpose (to sort and sum where they are pasted): not `count()`, not `duration()`
-  const body = rows.map((e) => [e.start, plain(episodeTitle(e)), `${e.requests}`, `${Math.round(episodeMs(e) * 1000) / 1000}`, plain(episodeNotes(e, view.sharedNotes).join(" · "))]);
-  return [head, ...body].map((r) => r.join("\t")).join("\n");
+  const body = rows.map((e) => [e.start, episodeTitle(e), `${e.requests}`, `${Math.round(episodeMs(e) * 1000) / 1000}`, episodeNotes(e, view.sharedNotes).join(" · ")]);
+  return [head, ...body];
 }
 
 /** The operations' columns by rank. The outcome's dot, the operation and how
@@ -1229,7 +1228,7 @@ export function OperationView(props: { episode: EpisodeRow; shared: string[]; ro
   // one request of the operation: its status (a scenario's answer marked), what it was, how long it took
   const request = (r: () => RecordSummary, i: () => number) => (
     <View style={{ height: rowHeight(ROW.twoLine) }}>
-      <ListRow divided first={i() === 0} testID={`op-request-${i()}`} label={`${r().kind} ${r().target}`} onPress={() => props.onRecord(r().id)} class="flex-1 py-0" trailing={<><Text class="text-small tabular-nums text-muted-foreground">{duration(r().latencyMs)}</Text><Icon name="chevron-right" size={ICON.small} /></>}>
+      <ListRow divided first={i() === 0} testID={`op-request-${i()}`} label={`${r().kind} ${r().target}`} onPress={() => props.onRecord(r().id)} class="flex-1 py-0" trailing={<><Text class="text-small tabular-nums text-muted-foreground">{duration(tookMs(r()))}</Text><Icon name="chevron-right" size={ICON.small} /></>}>
         <View class={WIDTH.status}>
           <StatusMark status={r().status} injected={r().injected} failed={r().errorIn2xx} />
         </View>
@@ -1258,7 +1257,7 @@ export function OperationView(props: { episode: EpisodeRow; shared: string[]; ro
     if (!m.size) return "";
     const worst = Math.max(...m.values());
     const slow = props.rows.find((r) => m.get(r.id) === worst);
-    return slow ? t("waterfall.stragglers", { n: m.size, times: factor(worst), ms: duration(slow.latencyMs), median: duration(slow.latencyMs / worst) }) : "";
+    return slow ? t("waterfall.stragglers", { n: m.size, times: factor(worst), ms: duration(tookMs(slow)), median: duration(tookMs(slow) / worst) }) : "";
   };
   return (
     <View class="gap-4" testID="operation-detail">

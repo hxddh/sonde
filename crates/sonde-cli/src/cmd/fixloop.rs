@@ -187,7 +187,7 @@ pub(super) fn replayed(
         .time
         .as_ref()
         .map_or(a.summary.wall_ms(), |t| t.wall_ms)
-        .max(a.profile.waiting_ms);
+        .max(a.profile.in_flight_ms);
     let after = |saved: f64| ms_text((wall - saved).max(0.0));
     if let Some(saved) = saved
         && after(r.high) == after(saved)

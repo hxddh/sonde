@@ -14,13 +14,24 @@ static SONDE: OnceLock<Arc<Sonde>> = OnceLock::new();
 pub fn sonde() -> Arc<Sonde> {
     SONDE
         .get_or_init(|| {
-            let s = Sonde::open_lenient(Paths::from_env());
+            let s = Sonde::open_lenient(paths());
             if let Some(e) = s.config_error() {
                 eprintln!("sonde: configuration: {e}; not loaded, and not saved until it is");
             }
             s
         })
         .clone()
+}
+
+fn paths() -> Paths {
+    // (this crate's own tests: a folder of theirs, never the user's data,
+    // whatever ran them; 53.0: 41 baselines of /tmp files were in it)
+    #[cfg(test)]
+    if std::env::var_os("SONDE_DATA_DIR").is_none() {
+        let of = format!("sonde-nsh-tests-{}", std::process::id());
+        return Paths::rooted(&std::env::temp_dir().join(of));
+    }
+    Paths::from_env()
 }
 
 /// Uses `s` as the process's sonde (hosts and tests that open it themselves).

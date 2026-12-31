@@ -219,7 +219,8 @@ Exit 4 when the dry run would delete any.
    The run from its start to its exit as one bar, each part named, and which functions its requests were for; what the
    run would take on a store that answers in 25 ms, as S3 does from its own region ([how](#what-the-program-was-doing)).
 4. What it takes for granted, and a busy prefix near throttling.
-5. A table by kind: requests, errors, p95, waiting and share, cost share. `*`: under 20 requests when others have
+5. A table by kind: requests, errors, p95, waiting and share, cost share. A latency and the waiting are the store's time
+   here and everywhere: what a request waited for the program (its body, its taking of the answer) is the program's own. `*`: under 20 requests when others have
    more. None under 10 requests, but with `--all`.
    Then a table by what the requests were for ([operations](#what-the-program-was-doing)).
 6. The change since the program's run before.
@@ -384,7 +385,7 @@ nothing reached sonde, it is over budget or baseline, or a trial broke; 5 when i
 | Key | |
 |---|---|
 | `max-requests` | Requests. |
-| `max-waiting` | Waiting: `"2s"`, `"250ms"` or ms. |
+| `max-waiting` | Waiting for the store: `"2s"`, `"250ms"` or ms. |
 | `max-errors` | Requests failed after their retries (a 503 retried into a 200, or a miss, is none). |
 | `max-transfer` | Bytes the store sent, a 5xx's aside: `"10GiB"`, `"500MB"` or bytes. |
 | `tolerance` | Growth allowed over the baseline, a percent (10; 0 or more). |

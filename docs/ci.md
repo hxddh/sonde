@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - uses: hxddh/sonde@v52
+      - uses: hxddh/sonde@v53
         with:
           run: python etl.py --day 2
           run-args: --url ${{ vars.S3_URL }}
@@ -83,7 +83,7 @@ Outputs: `passed` (`true`/`false`; `false` when unclear), `file` (the run's), `r
 
 ### Versions
 
-Tag `@v52` installs the newest 52.x; `@v52.0.0` that release. At a branch (`@main`): the newest release of the major
+Tag `@v53` installs the newest 53.x; `@v53.0.0` that release. At a branch (`@main`): the newest release of the major
 its `Cargo.toml` says (none released yet fails the step). At a commit (`@<40-hex sha>`): the release its `Cargo.toml`
 says. `latest` is refused at a branch or a commit.
 

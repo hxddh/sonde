@@ -11,7 +11,12 @@ fn rec(id: u64, op: &str, key: &str, etag: &str, bytes: u64) -> Record {
     let mut r = Record {
         id,
         time: DateTime::from_timestamp_millis(1_700_000_000_000 + id as i64 * 51).unwrap(),
-        method: if read { "GET" } else { "PUT" }.into(),
+        method: match op {
+            "GetObject" => "GET",
+            "HeadObject" => "HEAD",
+            _ => "PUT",
+        }
+        .into(),
         kind: op.into(),
         bucket: Some("b".into()),
         key: Some(key.into()),
@@ -290,6 +295,59 @@ fn a_read_for_the_etag_a_write_goes_by_is_not_a_read_again() {
     };
     assert!(found(&run(true), "obs.hot").is_none());
     assert!(found(&run(false), "obs.hot").is_some());
+    // each reads, asks with HEAD just before it writes, and writes on that:
+    // neither is a read again, though all have read before one writes
+    let looks = |condition: bool| -> Vec<Record> {
+        (0..30u64)
+            .map(|n| {
+                let (kind, tag) = match n / 10 {
+                    0 => ("GetObject", 1),
+                    1 => ("HeadObject", 1),
+                    _ => ("PutObject", 2),
+                };
+                let mut r = rec(n + 1, kind, "t/team.json", &format!("{tag:032x}"), 900);
+                if n >= 20 && condition {
+                    let on = Header::new("if-match", format!("{:032x}", 1));
+                    r.lists_mut().request_headers.push(on);
+                    r.status = Some(if n == 20 { 200 } else { 412 });
+                }
+                r
+            })
+            .collect()
+    };
+    let hot = |rs: &[Record]| {
+        ["obs.hot", "obs.hot.mixed"]
+            .iter()
+            .any(|k| found(rs, k).is_some())
+    };
+    assert!(!hot(&looks(true)));
+    // (nor is a look the check before the read another makes next)
+    let turns: Vec<Record> = (0..40u64)
+        .map(|n| {
+            let (kind, tag) = [
+                ("GetObject", 0),
+                ("HeadObject", 0),
+                ("GetObject", 0),
+                ("PutObject", 1),
+            ][if n == 0 { 0 } else { (n % 4) as usize }];
+            let tag = n / 4 + tag;
+            let mut r = rec(n + 1, kind, "t/team.json", &format!("{tag:032x}"), 900);
+            if kind == "PutObject" {
+                let on = Header::new("if-match", format!("{:032x}", tag - 1));
+                r.lists_mut().request_headers.push(on);
+            }
+            r
+        })
+        .collect();
+    assert!(found(&turns, "obs.headget.one").is_none());
+    assert!(!hot(&turns));
+    // one that checks, reads and saves in turn: its check is one too many
+    let each: Vec<Record> = (turns.iter().enumerate())
+        .filter(|(i, _)| i % 4 != 0)
+        .map(|(_, r)| r.clone())
+        .collect();
+    assert!(found(&each, "obs.headget.one").is_some());
+    assert!(hot(&looks(false)));
 }
 
 /// aiobotocore's requests sent by a package (s3fs) for a program with no

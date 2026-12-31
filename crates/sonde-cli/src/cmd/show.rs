@@ -459,6 +459,7 @@ pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
                     "waiting",
                     json!({
                         "waitingMs": prof.waiting_ms,
+                        "inFlightMs": prof.in_flight_ms,
                         "wallMs": prof.wall_ms,
                         "peakInFlight": prof.peak_in_flight,
                         "p50Ms": prof.p50_ms,

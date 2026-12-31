@@ -267,6 +267,8 @@ pub(crate) fn came(records: &[Record], batches: &[(usize, Vec<Deleted>)]) -> Vec
         by_folder.entry(o.folder).or_default().push(o);
     }
     let mut out: Vec<Folder> = Vec::new();
+    let read = std::cell::OnceCell::new();
+    let read = || read.get_or_init(|| reads_of(records, folders.iter().map(|(at, _)| *at)));
     for (f, mut objs) in by_folder {
         let ((b, prefix), looks) = &folders[f as usize];
         objs.sort_by_key(|o| (o.at, o.from, o.line));
@@ -277,7 +279,7 @@ pub(crate) fn came(records: &[Record], batches: &[(usize, Vec<Deleted>)]) -> Vec
         }
         // (a run's listings alone say what was read of what was there)
         let names: Vec<Cow<str>> = objs.iter().map(&mut key).collect();
-        let fates = fates(records, (b, prefix), looks, &objs, &names, cut);
+        let fates = fates((records, &read), (b, prefix), looks, &objs, &names, cut);
         let count = |x: Fate| fates.iter().filter(|f| **f == x).count();
         out.push(Folder {
             name: format!("{b}/{prefix}"),
@@ -299,8 +301,34 @@ pub(crate) fn came(records: &[Record], batches: &[(usize, Vec<Deleted>)]) -> Vec
     out
 }
 
-fn fates(
-    records: &[Record],
+/// The requests that read an object of each folder listed, by the folder:
+/// a run may list thousands, and each asking of every request was the time
+/// of the run by the folders (53.0).
+type Reads<'a> = HashMap<(&'a str, &'a str), Vec<u32>>;
+
+fn reads_of<'a>(
+    records: &'a [Record],
+    folders: impl Iterator<Item = (&'a str, &'a str)>,
+) -> Reads<'a> {
+    let mut of: Reads = folders.map(|f| (f, Vec::new())).collect();
+    let lengths: BTreeSet<usize> = of.keys().map(|(_, p)| p.len()).collect();
+    for (i, r) in (records.iter().enumerate()).filter(|(_, r)| r.kind == "GetObject") {
+        let (Some(b), Some(k)) = (r.bucket.as_deref(), r.key.as_deref()) else {
+            continue;
+        };
+        for n in lengths.iter().take_while(|n| **n <= k.len()) {
+            if k.is_char_boundary(*n)
+                && let Some(of) = of.get_mut(&(b, &k[..*n]))
+            {
+                of.push(i as u32);
+            }
+        }
+    }
+    of
+}
+
+fn fates<'r>(
+    (records, by_folder): (&[Record], &dyn Fn() -> &'r Reads<'r>),
     (b, prefix): (&str, &str),
     looks: &[Look],
     objs: &[Obj],
@@ -328,10 +356,8 @@ fn fates(
     let mut reads = |shape: &str| {
         read.get_or_insert_with(|| {
             let mut of: HashMap<String, HashSet<&str>> = HashMap::new();
-            for k in (records.iter())
-                .filter(|r| r.kind == "GetObject" && r.bucket.as_deref() == Some(b))
-                .filter_map(|r| r.key.as_deref().filter(|k| k.starts_with(prefix)))
-            {
+            let all = by_folder().get(&(b, prefix)).into_iter().flatten();
+            for k in all.filter_map(|i| records[*i as usize].key.as_deref()) {
                 of.entry(stable(k)).or_default().insert(k);
             }
             of

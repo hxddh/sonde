@@ -7,6 +7,7 @@ import { rangeOf, rangeOnOpen } from "./range";
 import { api, asError } from "./native";
 import { fixNow } from "./clock";
 import { language, t } from "./i18n";
+import { tableOf } from "./csv";
 import { bytes } from "./format";
 import { core, endpointName } from "./phrases";
 import { setCopier } from "./ui/kit";
@@ -109,6 +110,9 @@ export function newRun() {
 export const paneOnOpen = signal<{ path: string; pane: "runs" | "operations" } | null>(null);
 /** A finding to open with a run (its index): the demo's run opens on its first. */
 export const findingOnOpen = signal<{ path: string; index: number } | null>(null);
+/** A run whose command is asked for again as it opens (a notification's button): its view does what its own Run again
+ * does, so a run from elsewhere is still read and confirmed first. */
+export const againOnOpen = signal<string | null>(null);
 /** Bumped when the list of runs changes (a run ended, an example opened, a replay). */
 /** The window is out of sight (minimized, hidden, another space): polls rest until it is back. */
 export const away = () => lifecycle() === "background";
@@ -200,6 +204,11 @@ export function notify(text: string, options: { kind?: ToastKind; action?: strin
 /** Copies `text` and says so: the one way anything is copied. */
 export function copy(text: string, said: string = t("common.copied")) {
   void Clipboard.writeText(text).then(() => notify(said), report);
+}
+/** Copies a table, its titles first: pasted in a spreadsheet or as text its columns apart by tabs, in a document, a
+ * mail or a ticket a table. */
+export function copyRows(rows: string[][], said?: string) {
+  void Clipboard.write(tableOf(rows)).then(() => notify(said ?? t("common.copied")), report);
 }
 // (the views the viewer shares copy as the app does: said)
 setCopier((text) => copy(text));

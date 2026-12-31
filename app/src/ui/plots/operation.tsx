@@ -5,6 +5,7 @@ import { Button as BaseButton } from "nsh/base";
 import { Area, Bar, Plot, PlotAxis } from "nsh/base/plot";
 import { bytes, count, duration, factor, percent } from "../../format";
 import { t } from "../../i18n";
+import { programsOf, tookMs } from "../../signals";
 import type { Coverage, Profile, RecordSummary } from "../../types";
 import { pressedRow, AXIS_LABEL, CROSS_BAND, CROSS_LINE, ChartNote, ChartTip, GUTTER, GUTTER_CHARS, axisName, HEADROOM, INACTIVE, LABEL, Legend, MOTION, STRIP, TICK_ROOM, groupName, pct, rowsHeight, statusTone, tipValue, tones, tail, TimeAxis, BARS, TIP } from "./system";
 import { TEXT } from "../kit";
@@ -41,11 +42,11 @@ export function stragglersOf(records: RecordSummary[]): Map<number, number> {
   const parts = [...last.values()];
   const out = new Map<number, number>();
   if (parts.length < 3) return out;
-  const ms = parts.map((r) => r.latencyMs).sort((a, b) => a - b);
+  const ms = parts.map(tookMs).sort((a, b) => a - b);
   const mid = ms.length >> 1;
   const median = ms.length % 2 ? ms[mid] : (ms[mid - 1] + ms[mid]) / 2;
   if (median <= 0) return out;
-  for (const r of parts) if (r.latencyMs >= STRAGGLER.times * median && r.latencyMs >= STRAGGLER.leastMs) out.set(r.id, r.latencyMs / median);
+  for (const r of parts) if (tookMs(r) >= STRAGGLER.times * median && tookMs(r) >= STRAGGLER.leastMs) out.set(r.id, tookMs(r) / median);
   return out;
 }
 
@@ -56,7 +57,7 @@ export function Waterfall(props: { records: RecordSummary[]; onRecord?: (id: num
   const slowest = () => !!props.stragglers?.size && props.records.length > WATERFALL_ROWS;
   const shown = computed(() => {
     if (!slowest()) return props.records.slice(0, WATERFALL_ROWS);
-    const keep = new Set([...props.records].sort((a, b) => b.latencyMs - a.latencyMs).slice(0, WATERFALL_ROWS).map((r) => r.id));
+    const keep = new Set([...props.records].sort((a, b) => tookMs(b) - tookMs(a)).slice(0, WATERFALL_ROWS).map((r) => r.id));
     return props.records.filter((r) => keep.has(r.id));
   });
   const rows = computed(() =>
@@ -66,7 +67,7 @@ export function Waterfall(props: { records: RecordSummary[]; onRecord?: (id: num
       // the wait for the first byte, then the body: one bar in two shades
       const first = r.firstByteMs != null && r.firstByteMs < r.latencyMs ? r.firstByteMs : null;
       const late = props.stragglers?.get(r.id);
-      return { id: r.id, op: r.kind, target: r.target, start: s, firstEnd: s + (first ?? Math.max(r.latencyMs, 0.3)), sentEnd: s + Math.min(r.sendingMs ?? 0, first ?? r.latencyMs), sending: r.sendingMs ?? 0, end: s + Math.max(r.latencyMs, 0.3), part: r.part, tone: statusTone(r.status, r.errorIn2xx), status: r.status, ms: r.latencyMs, first, late: late === undefined ? "" : t("waterfall.times", { n: factor(late) }) };
+      return { id: r.id, op: r.kind, target: r.target, start: s, firstEnd: s + (first ?? Math.max(r.latencyMs, 0.3)), sentEnd: s + programsOf(r).sending, sending: programsOf(r).sending, end: s + Math.max(r.latencyMs, 0.3), part: r.part, tone: statusTone(r.status, r.errorIn2xx), status: r.status, ms: r.latencyMs, took: tookMs(r), first, late: late === undefined ? "" : t("waterfall.times", { n: factor(late) }) };
     }));
   // a row by its key's end; where two rows would read the same, by both ends of the key, and requests of one object
   // (an upload's parts) by what each of them is
@@ -81,7 +82,7 @@ export function Waterfall(props: { records: RecordSummary[]; onRecord?: (id: num
   const end = () => Math.max(...rows().map((r) => r.end), 1);
   const tip = () => {
     const r = hovered() === null ? null : rows()[hovered()!];
-    return r ? { title: `${r.status ?? "—"} ${r.op}`, lines: [r.target, `+${duration(r.start)} · ${duration(r.ms)}`, ...(r.first != null ? [t("waterfall.firstByte", { ms: duration(r.first) })] : []), ...(r.sending >= 0.1 ? [t("waterfall.sending", { ms: duration(r.sending) })] : []), ...(r.late ? [t("waterfall.straggler", { n: r.late })] : [])] } : null;
+    return r ? { title: `${r.status ?? "—"} ${r.op}`, lines: [r.target, `+${duration(r.start)} · ${duration(r.took)}`, ...(r.first != null ? [t("waterfall.firstByte", { ms: duration(r.first - r.sending) })] : []), ...(r.sending >= 0.1 ? [t("waterfall.sending", { ms: duration(r.sending) })] : []), ...(r.late ? [t("waterfall.straggler", { n: r.late })] : [])] } : null;
   };
   // a request that waited for its body, a twentieth of its time or more: the program's part of its bar
   const anySent = () => rows().some((r) => r.sending >= Math.max(0.1, r.ms / 20));

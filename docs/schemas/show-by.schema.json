@@ -302,7 +302,11 @@
         },
         "waitedMs": {
           "type": "number",
-          "description": "The program's waiting that was theirs."
+          "description": "The program's waiting for the store that was theirs."
+        },
+        "programMs": {
+          "type": "number",
+          "description": "What they waited for the program, attributed alike: not in `waitedMs`, nor in the latencies here (53.0)."
         },
         "share": {
           "type": "number",
@@ -335,6 +339,7 @@
         "p95Ms",
         "p99Ms",
         "waitedMs",
+        "programMs",
         "share",
         "cost",
         "costShare",

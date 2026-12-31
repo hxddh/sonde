@@ -1,8 +1,8 @@
 # Native Shell issues found by sonde
 
-Drafts for `longbridge/nsh`, last checked at `v0.11.1` (`9b9260c`, sonde's pin since 49.0): those below still stand (the
+Drafts for `longbridge/nsh`, last checked at `v0.12.0` (`7b4d3a7`, sonde's pin since 53.0): those below still stand (the
 macOS backdrop one waits on CI's macOS pictures: `set_appearance` now covers the root, the app's own windows and the application).
-0.11.0 resolved one, a theme's font token kept only the first family of its list, and part of another (a `DataTable` says and
+0.12.0 resolved one, a notification has buttons (53.0). 0.11.0 resolved one, a theme's font token kept only the first family of its list, and part of another (a `DataTable` says and
 takes its scroll offset). 0.10.0 resolved three more, gone from here: GTK reports a window's own size as it opens (#5552: `laidOutAtOwnSize` went, D-560), Linux's
 menu shortcuts reach the app's own windows (#6009: the keys bound by hand are Windows' alone, D-556), and the file
 dialogs and the file manager are in TSX too (#5230, #5442, #5152; sonde's Rust calls stay, as they work). 0.9.0 resolved
@@ -63,9 +63,12 @@ three before them. sonde works around the rest in its own code (FINDINGS 18, 19,
 
 - **What**: `TerminalRef` has only `write`, `reset`, `text`, `focus`: output cannot point at its operation.
 
-## Notifications have no actions
+## The development build of an app draws many times slower than 0.11's
 
-- **What**: `ShowNotificationOptions` has `id`, `title`, `body`, `silent`: no buttons, no grouping.
+- **What**: the generated workspace sets `[profile.dev.package."*"] opt-level = 0` (3 until 0.12), so `nsh test` runs a runner
+  whose layout and JS bindings are unoptimized: sonde's desktop tests took 6 to 17 times as long.
+- **Expected**: a setting, or the runner of `nsh test` optimized.
+- **sonde today**: `app/.cargo/config.toml` puts it back.
 
 ## A view cannot be copied as an image
 

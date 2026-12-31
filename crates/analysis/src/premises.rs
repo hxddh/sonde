@@ -109,7 +109,7 @@ pub struct Premises {
 }
 
 /// One place the run rested on a premise.
-struct Rest<'a> {
+pub(crate) struct Rest<'a> {
     kind: Kind,
     look: Option<&'a Record>,
     act: &'a Record,
@@ -324,14 +324,9 @@ fn looks_back(records: &[Record]) -> HashSet<(&str, &str)> {
     out
 }
 
-/// None where the run rests on nothing it does not make sure of itself.
-/// `start` in µs: the first request's.
-pub(crate) fn premises(
-    records: &[Record],
-    batches: &[(usize, Vec<Deleted>)],
-    came: &[Folder],
-    start: i64,
-) -> Option<Premises> {
+/// What a run rests on by its requests alone: all but what came to its
+/// folders ([`premises`]).
+pub(crate) fn rests<'a>(records: &'a [Record], batches: &[(usize, Vec<Deleted>)]) -> Vec<Rest<'a>> {
     let mut rests = of_keys(records);
     let behind = looks_back(records);
     for r in records {
@@ -358,6 +353,17 @@ pub(crate) fn premises(
         }
     }
     rests.extend(in_use(records, batches));
+    rests
+}
+
+/// None where the run rests on nothing it does not make sure of itself.
+/// `start` in µs: the first request's.
+pub(crate) fn premises<'a>(
+    records: &'a [Record],
+    mut rests: Vec<Rest<'a>>,
+    came: &[Folder],
+    start: i64,
+) -> Option<Premises> {
     for f in came.iter().filter(|f| f.unlooked > 0) {
         for _ in f.objects.iter().filter(|o| o.fate == Fate::Unlooked) {
             rests.push(Rest {

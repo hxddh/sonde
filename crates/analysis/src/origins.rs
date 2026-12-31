@@ -363,12 +363,15 @@ pub(crate) fn origins(records: &[Record], start: i64) -> Option<Origins> {
             .max_by_key(|&(s, n)| (n, Reverse(s)))
             .map(|x| x.0)
             .filter(|_| how != How::Given);
-        // (put in order where they are: a list of times is 16 bytes a request)
-        own.sort_unstable_by_key(|&i| ready(i));
-        let could = overlap(own.iter().map(|&i| ready(i)));
-        own.sort_unstable_by_key(|&i| span(i));
-        let at_once = overlap(own.iter().map(|&i| span(i)));
-        let ran = own.iter().map(|&i| (span(i).0, span(i).0 + span(i).1));
+        // (the times put in order, not the requests by theirs: each was looked
+        // up again at every comparison, which was most of this step's time)
+        let mut times: Vec<(i64, i64)> = own.iter().map(|&i| ready(i)).collect();
+        times.sort_unstable();
+        let could = overlap(times.drain(..));
+        times.extend(own.iter().map(|&i| span(i)));
+        times.sort_unstable();
+        let at_once = overlap(times.iter().copied());
+        let ran = times.iter().map(|&(at, took)| (at, at + took));
         let spans = joined_in_order(ran, SPANS);
         let took: i64 = spans.iter().map(|s| s.1 - s.0).sum();
         let step = Step {

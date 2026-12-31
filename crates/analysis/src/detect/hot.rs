@@ -54,7 +54,7 @@ pub(super) fn hot(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) {
         if group.len() < ctx.at(10, 2) {
             continue;
         }
-        let stretches = unchanging(records, group, writes, &ctx.by_id);
+        let stretches = unchanging(records, group, writes, ctx.for_writes());
         let heads = !stretches.is_empty() && stretches.iter().all(|s| s.1);
         // (a HEAD paired with the GET after it is `obs.headget`'s, read
         // again or not: each request saved once)
@@ -186,27 +186,51 @@ pub(super) fn hot(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) {
     }
 }
 
-/// Of one key's reads (`group`), the last before each of its writes sent on
-/// a condition (`If-Match`), one a write: what that write goes by. `writes`:
-/// each of the key's writes, in time order.
-fn before_conditions<'a>(
-    records: &[Record],
-    group: &[u32],
-    writes: impl Iterator<Item = &'a Record>,
-) -> HashSet<u32> {
+/// The reads a write on a condition (`If-Match`) goes by, by id: asked for
+/// the write, whatever was said before, so no copy would do. One a write,
+/// the last before it; and of a writer that asks with HEAD just before it
+/// writes, that HEAD and the GET before it, which its content was made from
+/// (53.0: eight writers of one file, each with both, were said to read it
+/// again, and to check it before a read that was another's). A HEAD that
+/// only the GET after it can have been for is that GET's.
+pub(super) fn for_writes(records: &[Record]) -> HashSet<u64> {
+    fn place(r: &Record) -> Option<(&str, &str)> {
+        Some((r.bucket.as_deref()?, r.key.as_deref()?))
+    }
+    let writes = |r: &Record| r.method != "GET" && r.method != "HEAD";
+    let held = |r: &&Record| writes(r) && header(r, "if-match").is_some();
+    let keys: HashSet<_> = records.iter().filter(held).filter_map(place).collect();
+    let mut of: HashMap<_, Vec<&Record>> = HashMap::new();
+    if !keys.is_empty() {
+        for r in records.iter().filter(|r| !writes(r) || held(r)) {
+            if let Some(at) = place(r).filter(|at| keys.contains(at)) {
+                of.entry(at).or_default().push(r);
+            }
+        }
+    }
     let mut found = HashSet::new();
-    let mut reads: Vec<(Order, u32)> = Vec::new();
-    let (mut next, mut open) = (0, Vec::new());
-    for w in writes.filter(|w| header(w, "if-match").is_some()) {
-        if reads.is_empty() {
-            reads.extend(group.iter().map(|i| (order_of(&records[*i as usize]), *i)));
-            reads.sort_unstable();
+    for all in of.values_mut() {
+        all.sort_unstable_by_key(|r| order_of(r));
+        let (mut gets, mut heads): (Vec<&Record>, Vec<&Record>) = Default::default();
+        for r in all.iter() {
+            match r.method.as_str() {
+                "GET" => gets.push(r),
+                "HEAD" => heads.push(r),
+                _ => {
+                    let before = |h: &&Record| {
+                        let at = gets.partition_point(|g| order_of(g) < order_of(h));
+                        at.checked_sub(1)
+                    };
+                    // (the GET the last HEAD came after, or the last)
+                    let made_from = heads.last().and_then(before);
+                    if made_from.is_some() || gets.is_empty() {
+                        found.extend(heads.pop().map(|h| h.id));
+                    }
+                    let made_from = made_from.or(gets.len().checked_sub(1));
+                    found.extend(made_from.map(|at| gets.remove(at).id));
+                }
+            }
         }
-        while next < reads.len() && reads[next].0 < order_of(w) {
-            open.push(reads[next].1);
-            next += 1;
-        }
-        found.extend(open.pop());
     }
     found
 }
@@ -228,7 +252,7 @@ fn unchanging(
     records: &[Record],
     group: &[u32],
     writes: &Writes,
-    by_id: &RecordsById,
+    asked: &HashSet<u64>,
 ) -> Vec<(Vec<u64>, bool)> {
     let Some(r) = group.first().map(|i| &records[*i as usize]) else {
         return Vec::new();
@@ -238,15 +262,12 @@ fn unchanging(
     };
     // the key's writes, in time order
     let (w, of_key) = writes.of_key(b, k);
-    // a read for the ETag its writer then names is asked anew each time, by
-    // each writer: no copy of it would do
-    let sent = of_key.iter().filter_map(|i| by_id.get(&w[*i as usize].0.1));
-    let asked = before_conditions(records, group, sent);
     // each read's stretch: how many of the key's writes were sent before it
     let mut reads: Vec<(usize, Order, &Record)> = group
         .iter()
-        .filter(|i| !asked.contains(i))
         .map(|i| &records[*i as usize])
+        // (asked for a write: anew each time, by each writer)
+        .filter(|r| !asked.contains(&r.id))
         .map(|r| {
             let at = order_of(r);
             let stretch = of_key.partition_point(|i| w[*i as usize].0 < at);

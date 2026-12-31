@@ -62,6 +62,10 @@ def _sonde_hook():
         except Exception:
             pass
         dirs.update(p for p in sys.path if p and ("site-packages" in p or "dist-packages" in p))
+        # each by the name it is told by, and by the one its files are run
+        # under, where that is a link to it (Homebrew's Python)
+        dirs.update([os.path.realpath(d) for d in dirs if d])
+        dirs.add(os.path.dirname(threading.Thread.run.__code__.co_filename))
         lib.append(tuple(sorted({d.replace("\\", "/") for d in dirs if d}, key=len, reverse=True)))
         return lib[0]
 
@@ -331,6 +335,7 @@ def _sonde_hook():
 
 def _sonde_look(folder, own, place, path, reads_s3):
     import _thread
+    import threading
     import time
 
     # as they are now: a program that patches them (gevent) patches its own
@@ -347,6 +352,10 @@ def _sonde_look(folder, own, place, path, reads_s3):
     MAKES = ("client", "resource", "create_client", "_create_client", "_setup_loader", "_setup_default_session")
     main = get_ident()
     kinds, sleeps, read = {}, {}, set()
+    # where the standard library is, as `os` says and as its files are run
+    # (one may be a link to the other: `libs`)
+    stdlib = {os.path.dirname(os.__file__), os.path.dirname(threading.Thread.run.__code__.co_filename)}
+    stdlib = [d.replace("\\", "/") + "/" for d in stdlib | {os.path.realpath(d) for d in stdlib}]
 
     def kind_of(f):
         # 0 the program's own, 1 a package's, 2 a call out of the standard
@@ -365,8 +374,7 @@ def _sonde_look(folder, own, place, path, reads_s3):
             elif p.startswith("<frozen importlib"):
                 k = (4, None, LOADING)
             else:
-                here = os.path.dirname(os.__file__).replace("\\", "/") + "/"
-                rest = p[len(here) :] if p.startswith(here) else p
+                rest = next((p[len(d) :] for d in stdlib if p.startswith(d)), p)
                 does = CHILDREN if rest.startswith(CHILD) else NETWORK if rest.startswith(NET) else THREADS if rest.startswith(ASLEEP) else UNSAID
                 k = (2 if rest.startswith(CALLS) else 3 if rest.startswith(ASLEEP) else 4, None, does)
             kinds[code] = k
@@ -394,6 +402,21 @@ def _sonde_look(folder, own, place, path, reads_s3):
             sleeps[(code, i)] = said
         return said
 
+    def napping(f):
+        # whether the event loop a thread waits in waits for an
+        # `asyncio.sleep`: the next thing it has to do at a time is to end one
+        for _ in range(4):
+            if f is None:
+                return False
+            if f.f_code.co_name == "_run_once":
+                try:
+                    timer = f.f_locals["self"]._scheduled[0]
+                    return getattr(timer._callback, "__name__", "") == "_set_result_unless_cancelled"
+                except Exception:
+                    return False
+            f = f.f_back
+        return False
+
     def look(me):
         # the main thread's own line and what it does there, and the lines
         # inside a call that may be sending: a package's or the standard
@@ -419,7 +442,8 @@ def _sonde_look(folder, own, place, path, reads_s3):
                     first = k
                 f, deep = f.f_back, deep + 1
             if thread == main:
-                does = SLEEPING if doing == UNSAID and asleep(top) else doing
+                slept = asleep(top) if doing == UNSAID else doing == THREADS and napping(top)
+                does = SLEEPING if slept else doing
             if f is None or deep >= 400:
                 continue
             said, way = place(f), path(f)
