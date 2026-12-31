@@ -834,8 +834,12 @@ pub fn episodes(records: &[Record]) -> Vec<Episode> {
             };
             buffers[pos].1.extend(unit.iter());
             if is_write(r) && part.as_ref().is_some_and(Part::commits) {
-                let (_, rs) = buffers.remove(pos);
+                let (_, mut rs) = buffers.remove(pos);
                 waiting.committed(table, r, &rs, &mut out);
+                let others = waiting.others(table, r, &mut rs);
+                if !others.is_empty() {
+                    buffers.push((table, others));
+                }
                 out.extend(step(f, rs, &tables));
             }
             continue;
@@ -1681,7 +1685,7 @@ pub(crate) fn awaits(r: &Record, tables: &Tables) -> bool {
 
 /// The instant in a Hudi data file's name, and whether it is sure to be the
 /// commit the file is of: a base file's is, a log file's may be its base's.
-fn instant_of(key: &str) -> Option<(&str, bool)> {
+pub(crate) fn instant_of(key: &str) -> Option<(&str, bool)> {
     if part_of(key) != Some(Part::HudiData) {
         return None;
     }
@@ -1794,6 +1798,30 @@ impl<'a> Waiting<'a> {
         if !stay.is_empty() {
             self.of.insert(table, stay);
         }
+    }
+
+    /// The files among a Hudi commit's that another instant's name is on,
+    /// one not completed: a second writer's, that wait for their own.
+    fn others(
+        &self,
+        table: Table<'a>,
+        commit: &Record,
+        rs: &mut Vec<&'a Record>,
+    ) -> Vec<&'a Record> {
+        let Some(Part::HudiInstant { instant, .. }) = commit.key.as_deref().and_then(part_of)
+        else {
+            return Vec::new();
+        };
+        let done = self.done.get(&table);
+        let theirs = |r: &&Record| {
+            is_write(r)
+                && r.method != "DELETE"
+                && (r.key.as_deref().and_then(instant_of))
+                    .is_some_and(|(i, _)| i != instant && !done.is_some_and(|d| d.contains_key(i)))
+        };
+        let (others, own) = std::mem::take(rs).into_iter().partition(theirs);
+        *rs = own;
+        others
     }
 
     /// The run is over: what no commit came after, and which of the others
@@ -4005,6 +4033,23 @@ mod tests {
         assert!(t.starts_with("2 files written, committed"), "{t}");
         let t = said(&[base(1, 0, a), log(2, 10, b), done(3, 5000, a)]);
         assert!(t.ends_with("which files it names is not recorded"), "{t}");
+        // at once, too: each commit has its own files, and one with none is said
+        let near = [
+            base(1, 0, a),
+            base(2, 10, b),
+            done(3, 500, a),
+            done(4, 900, b),
+        ];
+        let titles =
+            |rs: &[Record]| -> Vec<String> { episodes(rs).iter().map(Episode::title).collect() };
+        assert_eq!(
+            titles(&near),
+            [
+                format!("deltacommit {a} · 1 file (3.9 KiB)"),
+                format!("deltacommit {b} · 1 file (3.9 KiB)")
+            ]
+        );
+        assert!(titles(&near[..3])[1].contains("no commit followed"));
         // an older Hudi names a log file by its base's instant, done before it
         let t = said(&[log(1, 0, a), done(2, 5000, b)]);
         assert!(t.ends_with("which files it names is not recorded"), "{t}");

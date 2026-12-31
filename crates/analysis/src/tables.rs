@@ -6,12 +6,12 @@
 //! over by the next with nobody told: safe with one writer at a time only.
 //! Said for each table once, and drawn on the order of publishing.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use reqlog::Record;
 use serde::Serialize;
 
-use crate::episode::{Tables, awaits, is_write};
+use crate::episode::{Tables, awaits, instant_of, is_write};
 use crate::phrase::{Phrase, p, plural};
 use crate::profile::{end_us, start_us};
 use crate::publish::writes_object;
@@ -94,13 +94,32 @@ struct Raw<'a> {
     wrote: i64,
 }
 
-#[derive(Default)]
-struct Work<'a> {
-    /// Files since the last commit: how many, the first's start, the last's end.
+/// Files no commit took yet: how many, the first's start, the last's end.
+#[derive(Clone, Copy)]
+struct Pending {
     files: usize,
-    begun: usize,
     from: i64,
     wrote: i64,
+}
+
+impl Pending {
+    fn with(self, o: Self) -> Self {
+        Self {
+            files: self.files + o.files,
+            from: self.from.min(o.from),
+            wrote: self.wrote.max(o.wrote),
+        }
+    }
+}
+
+#[derive(Default)]
+struct Work<'a> {
+    /// The next commit's files, and those of a Hudi instant by its name:
+    /// two writers' are there at once.
+    next: Option<Pending>,
+    of: HashMap<&'a str, Pending>,
+    /// The Hudi instants completed.
+    done: HashSet<String>,
     commits: Vec<Raw<'a>>,
     /// When a lock in the table's folder was held.
     locks: Vec<(i64, i64)>,
@@ -200,31 +219,46 @@ pub(crate) fn tables(records: &[Record], of: &Tables, start: i64) -> Vec<Table> 
             Some(_) if !whole => {}
             Some(version) => {
                 let begun = start_us(r);
+                let mut took = w.next.take();
+                if format == Format::Hudi
+                    && let Some(i) = &version
+                {
+                    let own = w.of.remove(i.as_str());
+                    took = match (took, own) {
+                        (Some(a), Some(b)) => Some(a.with(b)),
+                        (a, b) => a.or(b),
+                    };
+                    w.done.insert(i.clone());
+                }
+                let took = took.filter(|p| p.files > 0);
                 w.commits.push(Raw {
                     r,
                     unnamed: version.is_none() && format == Format::Iceberg,
                     version,
-                    files: w.files,
-                    from: if w.files > 0 { w.from } else { begun },
-                    wrote: if w.files > 0 {
-                        w.wrote.min(begun)
-                    } else {
-                        begun
-                    },
+                    files: took.map_or(0, |p| p.files),
+                    from: took.map_or(begun, |p| p.from),
+                    wrote: took.map_or(begun, |p| p.wrote.min(begun)),
                 });
-                (w.files, w.begun) = (0, 0);
             }
             // (its rows: a manifest or a transaction is written at the commit)
             None if awaits(r, of)
                 && part.as_ref().is_some_and(Part::is_content)
                 && !key[root.len()..].starts_with(".hoodie/") =>
             {
-                if w.begun == 0 {
-                    (w.from, w.wrote) = (start_us(r), i64::MIN);
+                let file = Pending {
+                    files: usize::from(whole),
+                    from: start_us(r),
+                    wrote: end_us(r),
+                };
+                // (an older Hudi's log file has its base's instant, long done)
+                match instant_of(key).filter(|(i, _)| !w.done.contains(*i)) {
+                    Some((i, _)) => {
+                        w.of.entry(i)
+                            .and_modify(|p| *p = p.with(file))
+                            .or_insert(file);
+                    }
+                    None => w.next = Some(w.next.map_or(file, |p| p.with(file))),
                 }
-                w.begun += 1;
-                w.files += usize::from(whole);
-                w.wrote = w.wrote.max(end_us(r));
             }
             None => {}
         }
@@ -511,6 +545,54 @@ mod tests {
         let every: Vec<&Table> = of.tables.iter().chain(&of.undrawn).collect();
         let rests = crate::premises::premises(&rs, Vec::new(), &[], &every, start).unwrap();
         assert_eq!(rests.premises[0].key, "b/t9");
+    }
+
+    #[test]
+    fn two_hudi_writers_files_are_each_their_own_commits() {
+        let (a, b) = ("20261112093000123", "20261112093000456");
+        let base = |id, at, i: &str| {
+            put(
+                id,
+                at,
+                100.0,
+                &format!("h/p/{id}a-0_0-1-2_{i}.parquet"),
+                false,
+            )
+        };
+        let log = |id, at, i: &str| {
+            put(
+                id,
+                at,
+                100.0,
+                &format!("h/p/.{id}a-0_{i}.log.1_0-1-2"),
+                false,
+            )
+        };
+        let done = |id, at, i: &str| put(id, at, 5.0, &format!("h/.hoodie/{i}.commit"), false);
+        let rs = [
+            base(1, 0, a),
+            base(2, 500, b),
+            log(3, 600, b),
+            done(4, 1000, a),
+            // an older Hudi's log file, by its base's instant: the next commit's
+            log(5, 2000, a),
+            done(6, 3000, b),
+        ];
+        let t = of(&rs).remove(0);
+        let said: Vec<_> = (t.versions.iter())
+            .map(|v| {
+                (
+                    v.version.as_deref().unwrap(),
+                    v.files,
+                    v.from_ms,
+                    v.wrote_ms,
+                )
+            })
+            .collect();
+        assert_eq!(said, [(a, 1, 0.0, 100.0), (b, 3, 500.0, 2100.0)]);
+        // one whose commit never came is no other's
+        let t = of(&rs[..4]).remove(0);
+        assert_eq!((t.versions.len(), t.versions[0].files), (1, 1));
     }
 
     #[test]
