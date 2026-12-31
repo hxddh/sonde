@@ -790,6 +790,9 @@ fn odd_size(size: Option<u64>, sizes: Option<(u64, u64)>) -> bool {
 #[derive(Debug, Clone)]
 pub struct Baseline {
     kinds: BTreeMap<(String, String), Kind>,
+    /// Of kinds no two clean runs name alike, and that only chance tells
+    /// apart ([`crate::profile::alike_by_chance`]): one, that all are read as.
+    chance: Vec<(String, String)>,
     /// Tables the runs commit to, and how many versions each has after one.
     tables: BTreeMap<(String, String), usize>,
     names: Vec<String>,
@@ -808,13 +811,40 @@ impl Baseline {
     pub fn of(runs: &[State], names: Vec<String>, rules: Rules) -> Baseline {
         let mut out = Baseline {
             kinds: BTreeMap::new(),
+            chance: Vec::new(),
             tables: BTreeMap::new(),
             names,
             rules,
             unknown: runs.iter().any(|s| s.unknown),
             whole: BTreeSet::new(),
         };
-        let read: Vec<Kinds> = runs.iter().map(|s| out.read(s)).collect();
+        let mut read: Vec<Kinds> = runs.iter().map(|s| out.read(s)).collect();
+        let everywhere = |k: &(String, String)| read.iter().all(|r| r.contains_key(k));
+        let ofs: BTreeSet<&(String, String)> = (read.iter().flat_map(|r| r.keys()))
+            .filter(|k| !everywhere(k))
+            .collect();
+        let mut chance: Vec<(String, String)> = Vec::new();
+        for k in &ofs {
+            if by_chance_of(&chance, k).is_none()
+                && ofs.iter().any(|o| o != k && same_by_chance(o, k))
+            {
+                chance.push((*k).clone());
+            }
+        }
+        let as_one = |k: (String, String)| match everywhere(&k) {
+            true => k,
+            false => by_chance_of(&chance, &k).cloned().unwrap_or(k),
+        };
+        let mut merged: Vec<Kinds> = Vec::new();
+        for r in &read {
+            let mut to: Kinds = BTreeMap::new();
+            for (k, objects) in r {
+                to.entry(as_one(k.clone())).or_default().extend(objects);
+            }
+            merged.push(to);
+        }
+        read = merged;
+        out.chance = chance;
         let none = Vec::new();
         let mut kinds = BTreeMap::new();
         for k in read.iter().flat_map(|r| r.keys()) {
@@ -872,7 +902,7 @@ impl Baseline {
         (0..s.objects.len())
             .filter(|i| {
                 let o = &s.objects[*i];
-                let k = (o.bucket.clone(), stable_key(&o.key, &names));
+                let k = self.kind_of((o.bucket.clone(), stable_key(&o.key, &names)));
                 self.kinds
                     .get(&k)
                     .is_some_and(|k| matches!(k.by, By::Text(_) | By::Unordered(_)))
@@ -888,9 +918,19 @@ impl Baseline {
                 continue;
             }
             let reading = stable_key(&o.key, &names);
-            out.entry((o.bucket.clone(), reading)).or_default().push(o);
+            let k = self.kind_of((o.bucket.clone(), reading));
+            out.entry(k).or_default().push(o);
         }
         out
+    }
+
+    /// The kind an object of this reading is of: its own, or the one of
+    /// names given by chance that it is one more of.
+    fn kind_of(&self, k: (String, String)) -> (String, String) {
+        match self.kinds.contains_key(&k) {
+            true => k,
+            false => by_chance_of(&self.chance, &k).cloned().unwrap_or(k),
+        }
     }
 
     /// Objects whose content is not held against a trial's.
@@ -959,24 +999,6 @@ impl Baseline {
                 worst = Some((rank, format!("{}/{}", k.0, k.1), by));
             }
         };
-        // (a kind neither has but by a name given by chance is the same kind
-        // under another name: what one lacks and the other has more of is
-        // taken for it, 55.0)
-        let mut same: BTreeMap<&(String, String), usize> = BTreeMap::new();
-        for (k, there) in theirs.iter().filter(|(k, _)| !self.kinds.contains_key(*k)) {
-            let mut n = there.len();
-            for (g, kind) in self.kinds.iter().filter(|(g, _)| {
-                g.0 == k.0
-                    && !theirs.contains_key(*g)
-                    && crate::profile::alike_by_chance(&g.1, &k.1)
-            }) {
-                let taken = same.entry(g).or_default();
-                let pair = n.min(kind.most - *taken);
-                *taken += pair;
-                n -= pair;
-            }
-            *same.entry(k).or_default() += there.len() - n;
-        }
         for k in self
             .kinds
             .keys()
@@ -992,9 +1014,8 @@ impl Baseline {
             };
             let kind = self.kinds.get(k).unwrap_or(&blank);
             let n = there.len();
-            let renamed = same.get(k).copied().unwrap_or(0);
-            let missing = kind.least.saturating_sub(n + renamed);
-            let more = n.saturating_sub(kind.most + if kind.most == 0 { renamed } else { 0 });
+            let missing = kind.least.saturating_sub(n);
+            let more = n.saturating_sub(kind.most);
             if missing > 0 {
                 w.missing += missing;
                 note(0, k, None);
@@ -1043,6 +1064,18 @@ impl Baseline {
             w
         })
     }
+}
+
+/// Whether two kinds are of one bucket, and of names only chance tells apart.
+fn same_by_chance(a: &(String, String), b: &(String, String)) -> bool {
+    a.0 == b.0 && crate::profile::alike_by_chance(&a.1, &b.1)
+}
+
+fn by_chance_of<'a>(
+    of: &'a [(String, String)],
+    k: &(String, String),
+) -> Option<&'a (String, String)> {
+    of.iter().find(|c| same_by_chance(c, k))
 }
 
 /// A key without its run's name and what changes from run to run
@@ -1860,6 +1893,52 @@ mod tests {
         );
         assert_ne!(of("x 1\ny 2\n"), of("x 1\ny 1\n"));
         assert_eq!(unordered_of(&[0xff, 0xfe], &[]), None);
+    }
+
+    #[test]
+    fn an_object_named_by_chance_is_held_to_its_content_and_its_number() {
+        let of = |name: &str, objects: &[(&str, &str, u64)]| {
+            let puts: Vec<_> = (objects.iter())
+                .map(|(key, etag, _)| put(1, &format!("{name}/{key}"), etag))
+                .collect();
+            let mut s = state(name, &puts);
+            for o in &mut s.objects {
+                let of = objects.iter().find(|x| o.key.ends_with(x.0));
+                o.size = of.map(|x| x.2);
+            }
+            s
+        };
+        let base = |a: &[(&str, &str, u64)], b: &[(&str, &str, u64)]| {
+            let names = ["clean", "crash-1"].map(String::from).to_vec();
+            Baseline::of(&[of("clean", a), of("clean", b)], names, Rules::default())
+        };
+        let one = base(
+            &[("out/tmpk3j9xab.csv", "a", 100)],
+            &[("out/tmpq0f2zcd.csv", "a", 100)],
+        );
+        let wrong = |b: &Baseline, o: &[(&str, &str, u64)]| b.against(&of("crash-1", o));
+        assert_eq!(wrong(&one, &[("out/tmpz8h4wef.csv", "a", 100)]), None);
+        // other bytes, or none, under a new name; and none at all
+        let w = wrong(&one, &[("out/tmpz8h4wef.csv", "b", 100)]).unwrap();
+        assert_eq!((w.missing, w.different, w.extra), (0, 1, 0));
+        assert_eq!(wrong(&one, &[]).unwrap().missing, 1);
+        // contents that vary: held to about their size, and said not compared
+        let vary = base(
+            &[("out/tmpk3j9xab.csv", "a", 100)],
+            &[("out/tmpq0f2zcd.csv", "b", 100)],
+        );
+        assert_eq!(vary.untold(), 1);
+        assert_eq!(wrong(&vary, &[("out/tmpz8h4wef.csv", "c", 100)]), None);
+        assert_eq!(
+            wrong(&vary, &[("out/tmpz8h4wef.csv", "c", 0)])
+                .unwrap()
+                .different,
+            1
+        );
+        // a name both clean runs give is no chance's
+        let same = [("out/tmpk3j9xab.csv", "a", 100)];
+        let w = wrong(&base(&same, &same), &[("out/tmpq0f2zcd.csv", "b", 0)]).unwrap();
+        assert_eq!((w.missing, w.extra), (1, 1));
     }
 
     #[test]

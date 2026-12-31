@@ -3152,11 +3152,11 @@ fn id_word(w: &str) -> bool {
     mixed && ((w.len() >= 6 && hex) || w.len() >= 20)
 }
 
-/// Whether a word is letters (and digits) no one chose: none of a language's
-/// has four consonants in a row for long, or digits among its letters. Of
-/// eight or more.
+/// Whether a word looks like letters (and digits) no one chose: digits among
+/// its letters, or four consonants in a row. Of six or more. A guess: a word
+/// someone chose may (`monthly`), so what it says is never held for sure.
 pub fn by_chance(w: &str) -> bool {
-    if w.len() < 8 || !w.bytes().all(|c| c.is_ascii_alphanumeric()) {
+    if w.len() < 6 || !w.bytes().all(|c| c.is_ascii_alphanumeric()) {
         return false;
     }
     let digits = |c: u8| c.is_ascii_digit();
@@ -3176,40 +3176,34 @@ pub fn by_chance(w: &str) -> bool {
 /// A key as what two runs of one program leave is held against each other:
 /// [`stable`], an id read as a number is (one of ten hex digits is all digits
 /// now and then), and with names given by chance or by content read as such
-/// where only the layout tells (55.0): a word of sixteen or more letters by
-/// chance (ClickHouse's), and the short folder such a name or a hash is spread
+/// where only the layout tells (55.0): ClickHouse's twenty-nine letters under
+/// three (letters elsewhere are a word someone chose), and the short folder such a name or a hash is spread
 /// over (`data/ab/abcd…` of restic, `ab/cdef…` of DVC and git, `kvr/tjpb…`).
 pub fn stable_name(s: &str) -> String {
-    let long = |w: &str| {
-        let all = |f: fn(&u8) -> bool| w.as_bytes().iter().all(f);
-        (w.len() >= 16 && all(u8::is_ascii_hexdigit))
-            || (w.len() >= 16
-                && (all(u8::is_ascii_lowercase) || all(u8::is_ascii_uppercase))
-                && by_chance(w))
-    };
-    let stem = |seg: &str| seg.split('.').next().is_some_and(long);
+    let lower = |w: &str| w.bytes().all(|c| c.is_ascii_lowercase());
+    let hex = |w: &str| w.bytes().all(|c| c.is_ascii_hexdigit());
     let segs: Vec<&str> = s.split('/').collect();
-    if !segs.iter().any(|w| stem(w)) {
+    let stem = |i: usize| {
+        let w = segs[i].split('.').next().unwrap_or_default();
+        w.len() >= 16 && hex(w)
+            || w.len() == 29 && lower(w) && i > 0 && segs[i - 1].len() == 3 && lower(segs[i - 1])
+    };
+    if !(0..segs.len()).any(stem) {
         return stable(s).replace("{id}", "{n}");
     }
     let mut out: Vec<String> = Vec::with_capacity(segs.len());
     for (i, seg) in segs.iter().enumerate() {
-        let next = segs.get(i + 1).filter(|n| stem(n));
+        let next = segs.get(i + 1).filter(|_| stem(i + 1));
         let spread = next.is_some_and(|n| {
-            let hex = |w: &str| w.bytes().all(|c| c.is_ascii_hexdigit());
             let name = n.split('.').next().unwrap_or(n);
             match seg.len() {
                 2 | 4 => hex(seg) && hex(name),
-                3 => {
-                    seg.bytes().all(|c| c.is_ascii_lowercase())
-                        && (name.starts_with(seg)
-                            || (name.len() == 29 && name.bytes().all(|c| c.is_ascii_lowercase())))
-                }
+                3 => lower(seg) && (name.starts_with(seg) || name.len() == 29 && lower(name)),
                 1 => hex(seg) && name.starts_with(seg),
                 _ => false,
             }
         });
-        out.push(match (spread, stem(seg)) {
+        out.push(match (spread, stem(i)) {
             (true, _) => "{n}".into(),
             (_, true) => match seg.split_once('.') {
                 Some((_, ext)) => format!("{{n}}.{}", stable(ext)),
@@ -3234,9 +3228,17 @@ pub fn alike_by_chance(a: &str, b: &str) -> bool {
     fn halves(s: &str) -> (&str, &str) {
         s.split_once('.').map_or((s, ""), |(n, e)| (n, e))
     }
-    let chance = |s: &str| {
-        let whole: String = s.chars().filter(|c| !matches!(c, '-' | '_')).collect();
-        by_chance(&whole)
+    let letters = |s: &str| -> String { s.chars().filter(|c| !matches!(c, '-' | '_')).collect() };
+    let chance = |s: &str| by_chance(&letters(s));
+    // what two names of one length do not share, between what they do
+    let apart = |x: &str, y: &str| {
+        let same =
+            |a: &mut dyn Iterator<Item = (char, char)>| a.take_while(|(p, q)| p == q).count();
+        let (x, y): (Vec<char>, Vec<char>) = (x.chars().collect(), y.chars().collect());
+        let zip = || x.iter().copied().zip(y.iter().copied());
+        let (from, to) = (same(&mut zip()), x.len() - same(&mut zip().rev()));
+        let of = |v: &[char]| letters(&v[from..to.max(from)].iter().collect::<String>());
+        (of(&x), of(&y))
     };
     let mut some = false;
     for (i, (x, y)) in a.iter().zip(&b).enumerate() {
@@ -3247,7 +3249,8 @@ pub fn alike_by_chance(a: &str, b: &str) -> bool {
         if ex != ey || x.len() != y.len() {
             return false;
         }
-        if chance(x) && chance(y) {
+        let (p, q) = apart(x, y);
+        if by_chance(&p) && by_chance(&q) {
             some = true;
             continue;
         }
@@ -4019,10 +4022,14 @@ mod tests {
                 "files/md{n}/{n}/{n}.dir",
             ),
             ("ch/cae/vbkvsvjiilmpwflrlamvvedahqhvp".into(), "ch/{n}/{n}"),
-            // what someone chose stays: a word, a short folder over it, a hash's own
+            // what someone chose stays: a word (of many consonants too), a short folder over it, a hash's own
             (
                 "raw/customertransactions/a.csv".into(),
                 "raw/customertransactions/a.csv",
+            ),
+            (
+                "out/monthlystatements.csv".into(),
+                "out/monthlystatements.csv",
             ),
             (format!("raw/{hash}"), "raw/{n}"),
             (format!("good/{hash}"), "good/{n}"),
@@ -4038,6 +4045,12 @@ mod tests {
             ("t/kx/tmpk3j9xab.bin", "t/qq/tmpq0f2zcd.bin", true),
             ("raw/x.csv", "bad/x.csv", false),
             ("out/orders.csv", "out/errors.csv", false),
+            (
+                "out/monthlystatements.csv",
+                "out/monthlystatistics.csv",
+                false,
+            ),
+            ("out/step1final.csv", "out/step2final.csv", false),
             ("out/tmpk3j9xab.csv", "out/tmpq0f2zcd.json", false),
             ("good/tmpk3j9xab", "okay2/tmpq0f2zcd", false),
         ] {
