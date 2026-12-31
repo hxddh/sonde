@@ -1,2 +1,2 @@
 botocore==1.45.11
-pyspark==4.1.4
+pyspark==4.3.0
