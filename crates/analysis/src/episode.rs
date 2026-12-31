@@ -38,6 +38,7 @@ pub fn listed_format(prefix: &str) -> Option<(Format, &str)> {
         "metadata" => Format::Iceberg,
         "_versions" | "_transactions" | "_indices" | "_deletions" => Format::Lance,
         "snapshot" => Format::Paimon,
+        "tags" | "branches" if parent(trimmed).ends_with("_refs") => Format::Lance,
         _ => return None,
     };
     Some((f, dir))
@@ -48,7 +49,7 @@ pub fn listed_format(prefix: &str) -> Option<(Format, &str)> {
 /// alone says nothing: Spark, Hive, Hudi and DuckDB write `part-*.parquet`
 /// and `…/data/*.parquet` too.
 #[derive(Default)]
-struct Tables {
+pub(crate) struct Tables {
     /// (bucket, format, the table's root with its trailing slash; empty at the bucket's root)
     roots: Vec<(Option<String>, Format, String)>,
 }
@@ -86,11 +87,31 @@ fn log_root<'a>(path: &'a str, format: Format, part: Option<&Part>) -> Option<&'
         (_, Some(Part::DeltaSidecar | Part::DeltaStagedCommit(_))) => {
             root_before(path, "_delta_log")
         }
+        // two folders down: `_refs/tags/<name>.json`, `data/<file>/<id>.blob`
+        (_, Some(Part::LanceTag | Part::LanceBranch | Part::LanceBlob | Part::IcechunkRef)) => {
+            let folder = above(path).trim_end_matches('/');
+            Some(above(above(folder).trim_end_matches('/')))
+        }
+        (Format::Lance, None) if path.contains("_refs/") => root_before(path, "_refs"),
+        (_, Some(Part::IcechunkRepo)) => Some(above(path)),
+        // a table's folder, and those of its partitions
+        (Format::DuckLake, _) => {
+            let mut root = above(path);
+            while root.trim_end_matches('/').rsplit('/').next()?.contains('=') {
+                root = above(root.trim_end_matches('/'));
+            }
+            Some(root)
+        }
         // a file in its log's folder
         (_, Some(_)) => Some(above(above(path).trim_end_matches('/'))),
         // the log's folder itself, listed
         (_, None) => Some(above(path)),
     }
+}
+
+/// [`Tables::log_of`].
+pub(crate) fn log_of(r: &Record) -> Option<(Format, &str)> {
+    Tables::log_of(r)
 }
 
 /// A request's key, or the prefix it lists (without its last slash).
@@ -103,7 +124,7 @@ fn path_of(r: &Record) -> Option<&str> {
 }
 
 impl Tables {
-    fn of(records: &[&Record]) -> Self {
+    pub(crate) fn of(records: &[&Record]) -> Self {
         let mut roots = Vec::new();
         for r in records {
             let Some((format, root)) = Self::log_of(r) else {
@@ -112,7 +133,7 @@ impl Tables {
             // the formats whose data files' names do not say whose they are
             if !matches!(
                 format,
-                Format::Delta | Format::Iceberg | Format::Hudi | Format::Paimon
+                Format::Delta | Format::Iceberg | Format::Hudi | Format::Paimon | Format::Icechunk
             ) {
                 continue;
             }
@@ -124,11 +145,16 @@ impl Tables {
         Tables { roots }
     }
 
+    /// Each table's root, `bucket/folder/`.
+    pub(crate) fn places(&self) -> impl Iterator<Item = String> {
+        (self.roots.iter()).map(|(b, _, root)| format!("{}/{root}", b.as_deref().unwrap_or("")))
+    }
+
     /// The table whose log a request reads, writes or lists: its format and
     /// its root. None for a data file, whose name does not say.
     fn log_of(r: &Record) -> Option<(Format, &str)> {
         let path = path_of(r)?;
-        let part = part_of(path).filter(|p| !p.is_data());
+        let part = part_of(path).filter(|p| !p.is_guess());
         let format = match &part {
             Some(p) => p.format(),
             None if r.key.is_none() && !may_be_data(path) => listed_format(path)?.0,
@@ -139,10 +165,10 @@ impl Tables {
 
     /// The part a request's key names, when the run gives a reason to
     /// believe it: a data file counts only beside its table's log.
-    fn part(&self, r: &Record) -> Option<Part> {
+    pub(crate) fn part(&self, r: &Record) -> Option<Part> {
         let key = r.key.as_deref()?;
         match part_of(key) {
-            Some(part) if !part.is_data() => Some(part),
+            Some(part) if !part.is_guess() => Some(part),
             _ if may_be_data(key) => self.data_part(r.bucket.as_deref(), key).map(|t| t.0),
             _ => None,
         }
@@ -157,12 +183,21 @@ impl Tables {
             .iter()
             .filter(|(b, _, root)| b.as_deref() == bucket && key.starts_with(root.as_str()))
             .max_by_key(|(_, _, root)| root.len())
-            .and_then(|(_, f, root)| Some((data_of(*f)?, &key[..root.len()])))
+            .and_then(|(_, f, root)| {
+                let root = &key[..root.len()];
+                let part = match f {
+                    Format::Icechunk => {
+                        (key[root.len()..] == *"repo").then_some(Part::IcechunkRepo)
+                    }
+                    f => data_of(*f),
+                };
+                Some((part?, root))
+            })
     }
 
     /// The table a request is of, its format and its root: from its key, or
     /// from a listing's prefix.
-    fn table_of<'r>(&self, r: &'r Record) -> Option<(Format, &'r str)> {
+    pub(crate) fn table_of<'r>(&self, r: &'r Record) -> Option<(Format, &'r str)> {
         if let Some(t) = Self::log_of(r) {
             return Some(t);
         }
@@ -179,9 +214,7 @@ impl Tables {
         r.method == "GET"
             && !r.is_error()
             && !is_miss(r)
-            && self.part(r).is_some_and(|p| {
-                p.is_data() || matches!(p, Part::LanceData | Part::LanceIndex | Part::LanceDeletion)
-            })
+            && self.part(r).is_some_and(|p| p.is_content())
     }
 
     /// Where each read of the table begins among a format's requests, in
@@ -203,6 +236,10 @@ impl Tables {
                     | Part::HudiProperties
                     | Part::PaimonSnapshot(_)
                     | Part::PaimonHint
+                    | Part::LanceTag
+                    | Part::LanceBranch
+                    | Part::IcechunkRepo
+                    | Part::IcechunkRef
             ),
             None => r.key.is_none(),
         };
@@ -1470,6 +1507,22 @@ fn commit_step(f: Format, mut rs: Vec<&Record>) -> Episode {
             &[("action", action.clone()), ("instant", instant.clone())],
         ),
         (Part::HudiProperties, _) => p("hudi.properties", &[]),
+        (Part::LanceTag | Part::LanceBranch, _) => {
+            let file = file_name(commit.key.as_deref().unwrap_or(""));
+            let name = file.trim_end_matches(".json").to_string();
+            p(
+                match part {
+                    Part::LanceTag => "lance.tag",
+                    _ => "lance.branch",
+                },
+                &[("name", name)],
+            )
+        }
+        (Part::IcechunkRepo, _) => p("icechunk.commit", &[]),
+        (Part::IcechunkRef, _) => {
+            let dir = parent(commit.key.as_deref().unwrap_or(""));
+            p("icechunk.ref", &[("name", file_name(dir).to_string())])
+        }
         (Part::PaimonSnapshot(n), _) => p("paimon.snapshot", &[("n", n.to_string())]),
         (Part::PaimonHint, _) => p(
             "paimon.hint",
@@ -1514,6 +1567,7 @@ fn commit_step(f: Format, mut rs: Vec<&Record>) -> Episode {
             (keys.len(), bytes)
         };
         let (data, data_bytes) = of(|p| matches!(p, Part::LanceData));
+        let (blobs, blob_bytes) = of(|p| matches!(p, Part::LanceBlob));
         let (index, index_bytes) = of(|p| matches!(p, Part::LanceIndex));
         let (deletions, _) = of(|p| matches!(p, Part::LanceDeletion));
         if data > 0 {
@@ -1526,19 +1580,29 @@ fn commit_step(f: Format, mut rs: Vec<&Record>) -> Episode {
                 ],
             ));
         }
+        if blobs > 0 {
+            title.push(p(
+                "lance.blobs",
+                &[
+                    ("n", blobs.to_string()),
+                    ("s", plural(blobs)),
+                    ("size", human(blob_bytes)),
+                ],
+            ));
+        }
         if index > 0 {
             title.push(p("lance.index", &[("size", human(index_bytes))]));
         }
         if deletions > 0 {
             title.push(p("lance.deletions", &[]));
         }
-    } else if matches!(f, Format::Hudi | Format::Paimon) {
+    } else if matches!(f, Format::Hudi | Format::Paimon | Format::Icechunk) {
         // the data files alone: an instant's own states, markers and
         // manifests are how it commits, not what it brought
         let data: Vec<&str> = files
             .iter()
             .copied()
-            .filter(|k| part_of(k).is_some_and(|p| p.is_data()))
+            .filter(|k| part_of(k).is_some_and(|p| p.is_content()))
             .collect();
         let bytes: u64 = before
             .iter()
@@ -1589,7 +1653,7 @@ fn commit_step(f: Format, mut rs: Vec<&Record>) -> Episode {
 /// Whether a request wrote a file a commit has to name for anyone to read
 /// it: data, an index, a manifest. A log's checksum, a marker, an instant
 /// asked for or begun is none.
-fn awaits(r: &Record, tables: &Tables) -> bool {
+pub(crate) fn awaits(r: &Record, tables: &Tables) -> bool {
     use Part::*;
     matches!(r.method.as_str(), "PUT" | "POST")
         && tables.part(r).is_some_and(|p| {
@@ -1601,6 +1665,7 @@ fn awaits(r: &Record, tables: &Tables) -> bool {
                     | HudiProperties
                     | HudiInstant { .. }
                     | SlateGcBoundary
+                    | IcechunkOld
             )
         })
 }
@@ -1714,12 +1779,13 @@ impl<'a> Waiting<'a> {
             // a catalog's commit is a request to the catalog: the run wrote
             // the list of its files and never the table's metadata
             let catalog = table.0 == Format::Iceberg && !self.own.contains(&table);
+            let database = table.0 == Format::DuckLake;
             for g in groups {
                 let listed = g
                     .rs
                     .iter()
                     .any(|r| r.key.as_deref().and_then(part_of) == Some(Part::IcebergManifestList));
-                if catalog && listed {
+                if database || catalog && listed {
                     g.say("loose.catalog", g.rs[0].time, out);
                 }
             }
@@ -1747,8 +1813,7 @@ impl<'a> Waiting<'a> {
             let mut data = (g.rs.iter())
                 .filter(|r| {
                     r.key.as_deref().is_some_and(|k| {
-                        may_be_data(k)
-                            || part_of(k).is_some_and(|p| p.is_data() || p == Part::LanceData)
+                        may_be_data(k) || part_of(k).is_some_and(|p| p.is_content())
                     })
                 })
                 .peekable();
@@ -1911,7 +1976,7 @@ fn loose_one(f: Format, rs: Vec<&Record>, tables: &Tables) -> Episode {
         .filter(|r| {
             matches!(
                 r.key.as_deref().and_then(part_of),
-                Some(Part::LanceData | Part::LanceIndex | Part::LanceDeletion)
+                Some(Part::LanceData | Part::LanceIndex | Part::LanceDeletion | Part::LanceBlob)
             )
         })
         .collect();
@@ -2188,6 +2253,8 @@ pub fn shared_notes(episodes: &[Episode]) -> Vec<(Format, String, usize, usize)>
         Format::Lance,
         Format::Hudi,
         Format::Paimon,
+        Format::Icechunk,
+        Format::DuckLake,
     ] {
         let of_f: Vec<&Episode> = episodes.iter().filter(|e| e.format == Some(f)).collect();
         let each: Vec<Vec<String>> = of_f.iter().map(|e| e.notes()).collect();
@@ -3213,6 +3280,60 @@ mod tests {
         assert_eq!(
             of(&eps, 1).title(),
             "1 file written, no commit followed (100 B)"
+        );
+    }
+
+    #[test]
+    fn icechunk_ducklake_and_lance_branches_are_steps() {
+        let put = |id, ms, key: &str| rec(id, ms, "PUT", "PutObject", Some(key), 200);
+        let titles = |rs: &[Record]| -> Vec<(String, Option<Format>)> {
+            (episodes(rs).iter().map(|e| (e.title(), e.format))).collect()
+        };
+        assert_eq!(
+            titles(&[
+                put(1, 0, "ice/chunks/8A2KWFXMSK757XJ3E010"),
+                put(2, 1, "ice/snapshots/8A2KWFXMSK757XJ3E010"),
+                put(3, 2, "ice/repo"),
+                // no Icechunk repository's
+                put(4, 3, "docs/repo"),
+            ]),
+            [
+                (
+                    "commit: a new snapshot · 1 file (100 B)".into(),
+                    Some(Format::Icechunk)
+                ),
+                ("PutObject b/docs/repo · 100 B".into(), None),
+            ]
+        );
+        let lake = "m/t/p=1/ducklake-01a2cae3-e672-7240-b88a-e4901d37ecd4.parquet";
+        let rs = [put(1, 0, lake), put(2, 9_000, "m/u/x")];
+        assert_eq!(
+            titles(&rs)[0],
+            (
+                "1 file written (100 B); the commit is the catalog's, not in this recording".into(),
+                Some(Format::DuckLake)
+            )
+        );
+        assert!(observations(&rs, &episodes(&rs)).is_empty());
+        let v = "_versions/18446744073709551613.manifest";
+        assert_eq!(
+            titles(&[
+                put(1, 0, "d.lance/_refs/tags/one.json"),
+                put(2, 1, "d.lance/_refs/branches/dev.json"),
+                put(3, 2, "d.lance/tree/dev/data/a.lance"),
+                put(4, 3, "d.lance/data/b/1.blob"),
+                put(5, 4, &format!("d.lance/tree/dev/{v}")),
+                put(6, 5, &format!("d.lance/{v}")),
+            ])
+            .into_iter()
+            .map(|t| t.0)
+            .collect::<Vec<_>>(),
+            [
+                "tag one written",
+                "branch dev made",
+                "version 2 committed · 1 data file (100 B)",
+                "version 2 committed · 1 blob file (100 B)",
+            ]
         );
     }
 

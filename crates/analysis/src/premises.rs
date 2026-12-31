@@ -11,11 +11,13 @@ use reqlog::{Deleted, Record};
 use serde::Serialize;
 
 use crate::came::{Fate, Folder};
-use crate::episode::{header, query};
+use crate::episode::{Tables, header, query};
 use crate::phrase::{Phrase, p, plural};
 use crate::profile::{end_us, stable, start_us};
 use crate::publish::writes_object;
+use crate::tables::{Guard, Table};
 use sonde_proxy::fault::{Condition, condition_of};
+use sonde_proxy::part::Format;
 
 /// The premises said, and the windows drawn.
 const SAID: usize = 12;
@@ -26,6 +28,8 @@ const WINDOWS: usize = 60;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Kind {
+    /// No one else commits to the table meanwhile (54.0).
+    OneWriter,
     /// An object read in pieces was the same one for each of them.
     OneVersion,
     /// What another wrote under a key says all that this write would have.
@@ -356,15 +360,70 @@ pub(crate) fn rests<'a>(records: &'a [Record], batches: &[(usize, Vec<Deleted>)]
     rests
 }
 
+/// Whether a name holds a UUID, with its dashes or without: 32 hex digits.
+fn holds_uuid(s: &str) -> bool {
+    let mut digits = 0;
+    s.bytes().any(|b| {
+        digits = match b {
+            b if b.is_ascii_hexdigit() => digits + 1,
+            b'-' => digits,
+            _ => 0,
+        };
+        digits >= 32
+    })
+}
+
+/// Whether a rest is on a file of a table's own, or on one of a name no one
+/// else would make beside them: how a format's library writes, and whether
+/// its commits are safe is said of the table ([`crate::tables`]).
+fn of_table(r: &Rest, logs: &Tables, roots: &[String]) -> bool {
+    if r.kind == Kind::InOrder {
+        return crate::episode::log_of(r.act).is_some();
+    }
+    let path = r.key();
+    let key = path.split_once('/').map_or("", |(_, k)| k);
+    if r.of.is_none() && logs.table_of(r.act).is_some() {
+        return true;
+    }
+    let Some(rest) = roots.iter().find_map(|t| path.strip_prefix(t.as_str())) else {
+        return false;
+    };
+    // (a temporary name, a folder's marker, a file of the log's folder)
+    let own = |s: &str| s.starts_with(['.', '_']);
+    rest.split('/').any(own) || key.ends_with('/') || holds_uuid(rest)
+}
+
 /// None where the run rests on nothing it does not make sure of itself.
 /// `start` in µs: the first request's.
 pub(crate) fn premises<'a>(
     records: &'a [Record],
     mut rests: Vec<Rest<'a>>,
     came: &[Folder],
+    tables: &[Table],
     start: i64,
 ) -> Option<Premises> {
-    for f in came.iter().filter(|f| f.unlooked > 0) {
+    let mut roots: Vec<String> = Vec::new();
+    if !rests.is_empty() || !came.is_empty() {
+        let logs = Tables::of(&records.iter().collect::<Vec<_>>());
+        roots = (logs
+            .places()
+            .chain(tables.iter().map(|t| format!("{}/", t.name))))
+        .collect();
+        rests.retain(|r| !of_table(r, &logs, &roots));
+        // (what it wrote itself under a name of its own is no one else's to write)
+        let pieces = |r: &Rest| r.kind == Kind::OneVersion && holds_uuid(&r.key());
+        if rests.iter().any(pieces) {
+            let made: HashSet<(Option<&str>, Option<&str>)> = (records.iter())
+                .filter(|r| writes_object(r))
+                .map(|r| (r.bucket.as_deref(), r.key.as_deref()))
+                .collect();
+            rests.retain(|r| {
+                !pieces(r) || !made.contains(&(r.act.bucket.as_deref(), r.act.key.as_deref()))
+            });
+        }
+    }
+    let theirs = |f: &Folder| roots.iter().any(|t| f.name.starts_with(t.as_str()));
+    for f in came.iter().filter(|f| f.unlooked > 0 && !theirs(f)) {
         for _ in f.objects.iter().filter(|o| o.fate == Fate::Unlooked) {
             rests.push(Rest {
                 kind: Kind::NothingAfter,
@@ -424,12 +483,13 @@ pub(crate) fn premises<'a>(
         };
         groups.entry(shape).or_default().push(r);
     }
-    if groups.is_empty() && windows.is_empty() {
-        return None;
-    }
     let mut premises: Vec<Premise> = (groups.into_iter())
         .map(|((kind, looked, acted, _), all)| premise(kind, looked, acted, &all, came))
         .collect();
+    premises.extend(tables.iter().filter_map(one_writer));
+    if premises.is_empty() && windows.is_empty() {
+        return None;
+    }
     premises.sort_by(|a, b| {
         (a.kind.cmp(&b.kind))
             .then(b.times.cmp(&a.times))
@@ -552,6 +612,54 @@ fn in_use<'a>(records: &'a [Record], batches: &[(usize, Vec<Deleted>)]) -> Vec<R
         .collect()
 }
 
+/// A table whose commits nothing in the store holds apart.
+fn one_writer(t: &Table) -> Option<Premise> {
+    if t.guard != Guard::None {
+        return None;
+    }
+    let args = [
+        ("key", t.name.clone()),
+        ("format", t.format.name().to_string()),
+        ("n", t.free.to_string()),
+        ("of", t.commits.to_string()),
+        ("s", plural(t.commits)),
+    ];
+    let (holds, breaks) = match t.format {
+        Format::Hudi => ("premise.oneWriter.lock", "premise.oneWriter.lock.breaks"),
+        _ => ("premise.oneWriter", "premise.oneWriter.breaks"),
+    };
+    let phrases = vec![
+        p(holds, &args),
+        p(breaks, &[]),
+        p(
+            match t.format {
+                Format::Delta => "premise.oneWriter.ensure.delta",
+                Format::Iceberg => "premise.oneWriter.ensure.iceberg",
+                Format::Hudi => "premise.oneWriter.ensure.hudi",
+                Format::Paimon => "premise.oneWriter.ensure.paimon",
+                Format::Lance => "premise.oneWriter.ensure.lance",
+                _ => "premise.oneWriter.ensure",
+            },
+            &[],
+        ),
+    ];
+    Some(Premise {
+        kind: Kind::OneWriter,
+        times: t.free,
+        keys: 1,
+        key: t.name.clone(),
+        looked: None,
+        acted: t.place.clone(),
+        at: t.first_free?,
+        window_ms: None,
+        text: phrases[0].en(),
+        breaks: phrases[1].en(),
+        ensure: phrases[2].en(),
+        phrases,
+        trial: None,
+    })
+}
+
 fn premise(
     kind: Kind,
     looked: Option<String>,
@@ -594,6 +702,7 @@ fn premise(
         args.push(("ls", plural(looks)));
     }
     let (holds, breaks, ensure, trial) = match kind {
+        Kind::OneWriter => unreachable!("said of a table (one_writer)"),
         Kind::OneVersion => (
             "premise.oneVersion",
             "premise.oneVersion.breaks",

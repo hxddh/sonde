@@ -1,5 +1,6 @@
 //! What part of a table format a key names: a SlateDB manifest or WAL, an
-//! Iceberg, Delta, Lance, Hudi or Paimon commit or data file. Faults aim at
+//! Iceberg, Delta, Lance, Hudi, Paimon, Icechunk or DuckLake commit or data
+//! file. Faults aim at
 //! a table's log by it; the analysis groups a run's requests by it.
 
 use serde::Serialize;
@@ -13,6 +14,8 @@ pub enum Format {
     Lance,
     Hudi,
     Paimon,
+    Icechunk,
+    DuckLake,
 }
 
 impl Format {
@@ -24,6 +27,8 @@ impl Format {
             Format::Lance => "Lance",
             Format::Hudi => "Hudi",
             Format::Paimon => "Paimon",
+            Format::Icechunk => "Icechunk",
+            Format::DuckLake => "DuckLake",
         }
     }
 }
@@ -73,6 +78,13 @@ pub enum Part {
     LanceIndex,
     /// Rows marked deleted in a fragment: `_deletions/*`.
     LanceDeletion,
+    /// Large values kept beside a fragment: `data/<file>/<id>.blob`.
+    LanceBlob,
+    /// A name for a version: `_refs/tags/<name>.json`.
+    LanceTag,
+    /// A branch's start, its versions being under `tree/<name>/`:
+    /// `_refs/branches/<name>.json`.
+    LanceBranch,
     /// A Hudi instant on its timeline: `.hoodie/<instant>.<action>[.<state>]`
     /// (1.x: `.hoodie/timeline/<instant>_<completed>.<action>`).
     HudiInstant {
@@ -99,6 +111,21 @@ pub enum Part {
     PaimonSchema(u64),
     /// A data or changelog file in a bucket: `bucket-<n>/data-*`.
     PaimonData,
+    /// `repo`: what an Icechunk repository's branches, tags and snapshots
+    /// are, written over at each commit. The name alone is a guess.
+    IcechunkRepo,
+    /// Icechunk 1's branches and tags: `refs/branch.<name>/ref.json`.
+    IcechunkRef,
+    /// `chunks/<id>`.
+    IcechunkChunk,
+    /// `manifests/<id>`, `snapshots/<id>`, `transactions/<id>`.
+    IcechunkLog,
+    /// The `repo` file as it was before a commit: `overwritten/repo.*`.
+    IcechunkOld,
+    /// `ducklake-<uuid>.parquet`; its commits are in a database.
+    DuckLakeData,
+    /// `ducklake-<uuid>-delete.parquet`: rows marked deleted.
+    DuckLakeDeletes,
 }
 
 /// Where a Hudi instant is: asked for, begun, or completed (the commit).
@@ -121,14 +148,40 @@ impl Part {
             DeltaCommit(_) | DeltaCheckpoint | DeltaLastCheckpoint | DeltaData
             | DeltaChecksum(_) | DeltaCompacted | DeltaSidecar | DeltaStagedCommit(_)
             | DeltaDeletionVector => Format::Delta,
-            LanceManifest(_) | LanceTransaction | LanceData | LanceIndex | LanceDeletion => {
-                Format::Lance
-            }
+            LanceManifest(_) | LanceTransaction | LanceData | LanceIndex | LanceDeletion
+            | LanceBlob | LanceTag | LanceBranch => Format::Lance,
             HudiInstant { .. } | HudiProperties | HudiMarker | HudiData => Format::Hudi,
             PaimonSnapshot(_) | PaimonHint | PaimonManifest | PaimonSchema(_) | PaimonData => {
                 Format::Paimon
             }
+            IcechunkRepo | IcechunkRef | IcechunkChunk | IcechunkLog | IcechunkOld => {
+                Format::Icechunk
+            }
+            DuckLakeData | DuckLakeDeletes => Format::DuckLake,
         }
+    }
+
+    /// Whether the part's key alone is a guess at whose it is: taken beside
+    /// that table's log.
+    pub fn is_guess(&self) -> bool {
+        self.is_data() || matches!(self, Part::IcechunkRepo)
+    }
+
+    /// What a table holds, not what it says of itself: rows, their indexes
+    /// and deletions.
+    pub fn is_content(&self) -> bool {
+        use Part::*;
+        self.is_data()
+            || matches!(
+                self,
+                LanceData
+                    | LanceIndex
+                    | LanceDeletion
+                    | LanceBlob
+                    | IcechunkChunk
+                    | DuckLakeData
+                    | DuckLakeDeletes
+            )
     }
 
     /// A data file: said by its name alone ([`part_of`]), or by its table's
@@ -158,6 +211,10 @@ impl Part {
                 // the last a catalog-managed table's writer puts in the store
                 | DeltaStagedCommit(_)
                 | LanceManifest(_)
+                | LanceTag
+                | LanceBranch
+                | IcechunkRepo
+                | IcechunkRef
                 | HudiInstant {
                     state: HudiState::Completed,
                     ..
@@ -180,7 +237,7 @@ impl Part {
                 self.commits() && !matches!(action.as_str(), "clean" | "rollback" | "savepoint")
             }
             IcebergVersionHint | DeltaCheckpoint | DeltaLastCheckpoint | HudiProperties
-            | PaimonHint | PaimonSchema(_) => false,
+            | PaimonHint | PaimonSchema(_) | LanceTag | LanceBranch => false,
             _ => self.commits(),
         }
     }
@@ -201,7 +258,7 @@ pub fn data_of(format: Format) -> Option<Part> {
         Format::Delta => Some(Part::DeltaData),
         Format::Hudi => Some(Part::HudiData),
         Format::Paimon => Some(Part::PaimonData),
-        Format::SlateDB | Format::Lance => None,
+        Format::SlateDB | Format::Lance | Format::Icechunk | Format::DuckLake => None,
     }
 }
 
@@ -212,7 +269,7 @@ pub fn data_of(format: Format) -> Option<Part> {
 pub fn may_be_data(key: &str) -> bool {
     let name = key.rsplit('/').next().unwrap_or(key);
     (name.ends_with(".parquet") && (key.contains("/data/") || name.starts_with("part-")))
-        || part_of(key).is_some_and(|p| p.is_data())
+        || part_of(key).is_some_and(|p| p.is_guess())
 }
 
 /// A data file as Iceberg's writers name it:
@@ -247,6 +304,14 @@ fn is_uuid(s: &str) -> bool {
             .all(|(g, n)| g.len() == n && g.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
+/// An Icechunk object's id: 20 letters and digits of Crockford's base 32.
+fn is_icechunk_id(s: &str) -> bool {
+    s.len() == 20
+        && s.bytes().all(|b| {
+            matches!(b, b'0'..=b'9' | b'A'..=b'Z') && !matches!(b, b'I' | b'L' | b'O' | b'U')
+        })
+}
+
 /// A data file as Delta's writers (and Spark's) name it:
 /// `part-<n>-<uuid>[-c000 | .c000][.snappy].parquet`.
 fn delta_data_name(name: &str) -> bool {
@@ -266,6 +331,32 @@ pub fn part_of(key: &str) -> Option<Part> {
     // an index's files are a folder deeper: _indices/<uuid>/<file>
     if above == Some("_indices") {
         return Some(Part::LanceIndex);
+    }
+    if above == Some("_refs") && name.ends_with(".json") {
+        return match dir {
+            "tags" => Some(Part::LanceTag),
+            "branches" => Some(Part::LanceBranch),
+            _ => None,
+        };
+    }
+    if above == Some("data") && name.ends_with(".blob") {
+        return Some(Part::LanceBlob);
+    }
+    if above == Some("refs")
+        && name == "ref.json"
+        && (dir.starts_with("branch.") || dir.starts_with("tag."))
+    {
+        return Some(Part::IcechunkRef);
+    }
+    if let Some(id) = name
+        .strip_prefix("ducklake-")
+        .and_then(|n| n.strip_suffix(".parquet"))
+    {
+        return match id.strip_suffix("-delete") {
+            Some(id) if is_uuid(id) => Some(Part::DuckLakeDeletes),
+            None if is_uuid(id) => Some(Part::DuckLakeData),
+            _ => None,
+        };
     }
     // a Delta log's own folders
     if above == Some("_delta_log") {
@@ -329,6 +420,11 @@ pub fn part_of(key: &str) -> Option<Part> {
             .and_then(|s| digits(s, 20))
             .map(Part::SlateManifest),
         "wal" => stem(".sst").and_then(|s| digits(s, 20)).map(Part::SlateWal),
+        "chunks" if is_icechunk_id(name) => Some(Part::IcechunkChunk),
+        "manifests" | "snapshots" | "transactions" if is_icechunk_id(name) => {
+            Some(Part::IcechunkLog)
+        }
+        "overwritten" if name.starts_with("repo.") => Some(Part::IcechunkOld),
         "compacted" if name.ends_with(".sst") => Some(Part::SlateSst),
         "compactions" => stem(".compactions")
             .and_then(|s| digits(s, 20))
@@ -388,6 +484,8 @@ pub fn part_of(key: &str) -> Option<Part> {
                 Some(Part::DeltaData)
             } else if iceberg_data_name(name) {
                 Some(Part::IcebergData)
+            } else if name == "repo" {
+                Some(Part::IcechunkRepo)
             } else {
                 None
             }
@@ -454,6 +552,50 @@ fn is_hudi_file(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Lance's branches, tags and blobs, Icechunk's objects and DuckLake's
+    /// files, and what only looks like them.
+    #[test]
+    fn newer_formats_files_are_theirs() {
+        let id = "8A2KWFXMSK757XJ3E010";
+        let uuid = "01a2cae3-e672-7240-b88a-e4901d37ecd4";
+        for (key, want) in [
+            ("d.lance/_refs/tags/one.json".into(), Some(Part::LanceTag)),
+            (
+                "d.lance/_refs/branches/dev.json".into(),
+                Some(Part::LanceBranch),
+            ),
+            (
+                "d.lance/tree/dev/_versions/18446744073709551614.manifest".into(),
+                Some(Part::LanceManifest(1)),
+            ),
+            ("d.lance/data/1001/1000.blob".into(), Some(Part::LanceBlob)),
+            ("photos/data.blob".into(), None),
+            (format!("r/chunks/{id}"), Some(Part::IcechunkChunk)),
+            (format!("r/manifests/{id}"), Some(Part::IcechunkLog)),
+            (format!("r/snapshots/{id}"), Some(Part::IcechunkLog)),
+            (format!("r/snapshots/{}", &id[1..]), None),
+            ("r/chunks/not-an-icechunk-id0".into(), None),
+            (
+                "r/refs/branch.main/ref.json".into(),
+                Some(Part::IcechunkRef),
+            ),
+            ("r/repo".into(), Some(Part::IcechunkRepo)),
+            (
+                format!("m/t/ducklake-{uuid}.parquet"),
+                Some(Part::DuckLakeData),
+            ),
+            (
+                format!("m/t/p=1/ducklake-{uuid}-delete.parquet"),
+                Some(Part::DuckLakeDeletes),
+            ),
+            ("m/t/ducklake-notes.parquet".into(), None),
+        ] {
+            assert_eq!(part_of(&key), want, "{key}");
+        }
+        // a file named `repo` is Icechunk's beside its objects only
+        assert!(Part::IcechunkRepo.is_guess());
+    }
 
     /// Delta 4's log files beside its commits, and Iceberg's Puffin files:
     /// each counts toward its format, none is a commit to race for.

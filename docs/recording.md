@@ -315,9 +315,11 @@ the one that refreshes its credentials and sends the request again itself (boto3
 | SlateDB | a manifest, WAL, SST or compaction-state file |
 | Iceberg | `*.metadata.json` |
 | Delta | `_delta_log/<n>.json` |
-| Lance | `_versions/<n>.manifest` |
+| Lance | `_versions/<n>.manifest`; a branch's under `tree/<name>/`; a tag or a branch made (`_refs/`); `.blob` files counted |
 | Hudi | a completed instant (`.hoodie/<instant>.commit`, `.deltacommit`, `.replacecommit`, …, or 1.x `.hoodie/timeline/`); `.requested`, `.inflight`, `.hoodie/.temp/` fold in; base and log files counted |
 | Paimon | `snapshot/snapshot-<n>`, `LATEST`/`EARLIEST`, `schema/schema-<n>`; manifests and `bucket-<n>/` files fold in |
+| Icechunk | `repo` (version 1: `refs/<name>/ref.json`), with the chunks counted |
+| DuckLake | none in the store: its commits are in a database, and its files (`ducklake-<uuid>.parquet`) are said to be |
 
 - A format's other requests fold into the next commit point of their own table (its bucket, root and format: two
   tables written at once are each their own steps); a completed multipart upload is one write.

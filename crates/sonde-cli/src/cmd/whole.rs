@@ -429,9 +429,52 @@ fn publishing(a: &Analysis) -> Vec<String> {
             String::new(),
         ]
     }));
-    let mut out = vec![w.text.clone(), String::new()];
-    let table = output::table(&["", "", "requests", "from", "to", "at"], &rows).to_string();
-    out.extend(table.lines().map(|l| l.trim_end().to_string()));
+    let mut out = vec![w.text.clone()];
+    let add = |out: &mut Vec<String>, heads: &[&str], rows: &[Vec<String>]| {
+        out.push(String::new());
+        let table = output::table(heads, rows).to_string();
+        out.extend(table.lines().map(|l| l.trim_end().to_string()));
+    };
+    if !rows.is_empty() {
+        add(&mut out, &["", "", "requests", "from", "to", "at"], &rows);
+    }
+    // each table's versions: what each brought, how long its files waited,
+    // and whether anything held it
+    for t in &w.tables {
+        let of: Vec<Vec<String>> = (t.versions.iter())
+            .map(|c| {
+                vec![
+                    c.version.clone().unwrap_or_default(),
+                    output::grouped(c.n as u64),
+                    output::grouped(c.files as u64),
+                    from(c.from_ms),
+                    output::duration(c.sent_ms - c.wrote_ms),
+                    from(c.to_ms),
+                    if c.held { "" } else { "no condition" }.into(),
+                ]
+            })
+            .collect();
+        add(
+            &mut out,
+            &[
+                &t.name,
+                "commits",
+                "files",
+                "from",
+                "waited",
+                "committed",
+                "",
+            ],
+            &of,
+        );
+        out.push(t.text.clone());
+    }
+    if w.more_tables > 0 {
+        out.push(format!(
+            "… and {} more",
+            output::grouped(w.more_tables as u64)
+        ));
+    }
     out
 }
 

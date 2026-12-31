@@ -492,7 +492,7 @@ export interface KeyRequest extends RecordSummary {
 
 export interface Episode {
   shape: "request" | "multipart" | "retry" | "probe" | "listing" | "step";
-  format: "SlateDB" | "Iceberg" | "Delta" | "Lance" | "Hudi" | "Paimon" | null;
+  format: "SlateDB" | "Iceberg" | "Delta" | "Lance" | "Hudi" | "Paimon" | "Icechunk" | "DuckLake" | null;
   title: string;
   start: string;
   end: string;

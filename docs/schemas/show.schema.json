@@ -1382,7 +1382,7 @@
             "string",
             "null"
           ],
-          "description": "The storage format a step is of, recognised from its keys (a step's requests are read as the format's commits, manifests and data files; recognised, not decoded): `SlateDB`, `Iceberg`, `Delta`, `Lance`, `Hudi` or `Paimon`; null for a request of none. (36.0: said `iceberg`, `delta`, as no output writes them.)",
+          "description": "The storage format a step is of, recognised from its keys (a step's requests are read as the format's commits, manifests and data files; recognised, not decoded): `SlateDB`, `Iceberg`, `Delta`, `Lance`, `Hudi`, `Paimon`, `Icechunk` or `DuckLake` (54.0: the last two); null for a request of none. (36.0: said `iceberg`, `delta`, as no output writes them.)",
           "enum": [
             "SlateDB",
             "Iceberg",
@@ -1390,6 +1390,8 @@
             "Lance",
             "Hudi",
             "Paimon",
+            "Icechunk",
+            "DuckLake",
             null
           ]
         },
