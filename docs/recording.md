@@ -70,7 +70,8 @@ Production that runs elsewhere (Kubernetes, serverless) is read from its logs: [
 
 The first run makes an authority, issues one certificate (`localhost`, `*.localhost`, `127.0.0.1`, `::1`) and
 discards the authority's key. The certificate's key is `tls/key.pem` (0600); both renew after about two years,
-by one sonde at a time (`tls/make.lock`). A bundle is never rewritten: runs at once with bundles of their own each keep theirs; one no run used for a week goes. HTTP/1.1 only.
+by one sonde at a time (`tls/make.lock`). A client that gives object_store options of its own does not read
+`AWS_ALLOW_HTTP`, and fails on a plain address with `HTTP error: builder error` (LitData): `--tls` records it. A bundle is never rewritten: runs at once with bundles of their own each keep theirs; one no run used for a week goes. HTTP/1.1 only.
 
 ### Spark, Flink, Trino and Hadoop s3a
 
@@ -335,7 +336,10 @@ the one that refreshes its credentials and sends the request again itself (boto3
 the operations; a retry, a lost race (412) and a slow request are in the operation and the charts, not findings.
 
 Fixtures (`crates/analysis/tests/fixtures`): SlateDB 0.18 (172 requests → 34 operations), pyiceberg 0.9.1 (116 → 6),
-delta-rs 1.6 (49 → 5), boto3, the Java SDK.
+delta-rs 1.6 (49 → 5), boto3, the Java SDK; and in `engines`, a job of each engine as it is today (delta-rs, DuckDB,
+Iceberg by pyiceberg and by Spark (v3), Hudi, Paimon, Lance, LanceDB, SlateDB, Icechunk, DuckLake, Zarr, Polars, Daft,
+Ray, LitData), held to what is true of it on every change, and recorded anew each night
+([tools/engines](../tools/engines/jobs.toml)).
 
 ## Replay on another endpoint
 

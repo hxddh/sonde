@@ -1,0 +1,8 @@
+boto3==1.45.11
+botocore==1.45.11
+litdata==0.2.78
+numpy==2.1.3
+obstore==0.12.1
+pandas==3.1.2
+pyarrow==27.0.0
+ray==2.61.0

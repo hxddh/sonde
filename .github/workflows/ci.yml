@@ -438,6 +438,48 @@ jobs:
       - name: The asyncio fixes sonde prints, run under it
         run: SONDE_AIOBOTOCORE="$RUNNER_TEMP/projects/bin/python" cargo test --locked -p sonde-cli --test boto3_fixes asyncio
 
+  engines:
+    # the engines and table formats as they are today (tools/engines): a job of each run under sonde, and what sonde says
+    # held to what is true of it, as `unit` holds the recordings kept of them. PyPI's and Maven Central's to give, so
+    # off the decisive path: the nightly and by hand; it informs.
+    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+    name: engines (nightly)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/rust
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with: { shared-key: debug, save-if: false }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: tools/engines/requirements/*.txt
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with: { distribution: temurin, java-version: "17" }
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/sonde-engines
+          key: engine-jars-${{ hashFiles('tools/engines/run.py') }}
+      - name: The engines
+        timeout-minutes: 15
+        run: |
+          retry() { for n in 1 2 3; do "$@" && return; echo "::warning::$* failed (try $n of 3)"; sleep $((n * 20)); done; return 1; }
+          for env in tools/engines/requirements/*.txt; do
+            python -m venv "$RUNNER_TEMP/engines/$(basename "$env" .txt)"
+            retry "$RUNNER_TEMP/engines/$(basename "$env" .txt)/bin/pip" install -r "$env"
+          done
+      - run: cargo build --locked -p sonde-cli
+      - run: python tools/engines/run.py --sonde target/debug/sonde --pythons "$RUNNER_TEMP/engines" --out "$RUNNER_TEMP/recorded"
+      - name: What sonde says of each is so
+        if: ${{ !cancelled() }}
+        env: { SONDE_ENGINES: "${{ runner.temp }}/recorded" }
+        run: cargo test --locked -p sonde-analysis --test real_engines
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ failure() }}
+        with: { name: sonde-engines, path: "${{ runner.temp }}/recorded", if-no-files-found: ignore }
+
   minio:
     # MinIO, built from its source (a download and a build that are the network's, not the change's): the nightly
     # and by hand; it informs
