@@ -21,7 +21,7 @@ use sonde_proxy::part::{Format, Part, part_of};
 /// The tables told, and the commits of each: past these, neighbours are
 /// drawn as one.
 const TABLES: usize = 6;
-const COMMITS: usize = 48;
+const COMMITS: usize = 24;
 
 /// What keeps two writers of a table apart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -134,7 +134,17 @@ pub(crate) fn tables(records: &[Record], of: &Tables, start: i64) -> Vec<Table> 
         .collect();
     writes.sort_unstable_by_key(|r| (start_us(r), r.id));
     let mut work: HashMap<Key, Work> = HashMap::new();
+    // (a lock's file is no part of the table's log: `h/.hoodie/.locks/table_lock.json`)
+    let mut locks: Vec<(&str, &str)> = Vec::new();
     for r in writes {
+        if let (Some(b), Some(k)) = (r.bucket.as_deref(), r.key.as_deref())
+            && let Some(i) = k.find(".hoodie/.locks/")
+        {
+            if condition_of(r).is_some() && !locks.contains(&(b, &k[..i])) {
+                locks.push((b, &k[..i]));
+            }
+            continue;
+        }
         let (Some((format, root)), Some(bucket), Some(key)) =
             (of.table_of(r), r.bucket.as_deref(), r.key.as_deref())
         else {
@@ -143,9 +153,6 @@ pub(crate) fn tables(records: &[Record], of: &Tables, start: i64) -> Vec<Table> 
         // (Hudi's metadata table is part of its table)
         let root = root.strip_suffix(".hoodie/metadata/").unwrap_or(root);
         let w = work.entry((format, bucket, root)).or_default();
-        if key[root.len()..].starts_with(".hoodie/.locks/") && condition_of(r).is_some() {
-            w.locked = true;
-        }
         let part = of.part(r);
         // (an upload in parts is one write, there once it is completed)
         let whole = writes_object(r);
@@ -183,7 +190,10 @@ pub(crate) fn tables(records: &[Record], of: &Tables, start: i64) -> Vec<Table> 
         }
     }
     let mut out: Vec<Table> = (work.into_iter())
-        .filter_map(|(key, w)| table(key, w, start))
+        .filter_map(|(key, mut w)| {
+            w.locked = key.0 == Format::Hudi && locks.contains(&(key.1, key.2));
+            table(key, w, start)
+        })
         .collect();
     out.sort_by(|a, b| (b.commits.cmp(&a.commits)).then_with(|| a.name.cmp(&b.name)));
     out
@@ -299,4 +309,145 @@ pub(crate) fn told(mut of: Vec<Table>) -> (Vec<Table>, usize) {
     let more = of.len().saturating_sub(TABLES);
     of.truncate(TABLES);
     (of, more)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::DateTime;
+
+    /// A write of `bytes` that took `ms`, with a condition when `held`.
+    fn put(id: u64, at_ms: i64, ms: f64, key: &str, held: bool) -> Record {
+        let mut r = Record {
+            id,
+            time: DateTime::from_timestamp_millis(1_700_000_000_000 + at_ms).unwrap(),
+            method: "PUT".into(),
+            kind: "PutObject".into(),
+            bucket: Some("b".into()),
+            key: Some(key.into()),
+            status: Some(200),
+            latency_ms: ms,
+            ..Default::default()
+        };
+        if held {
+            (r.lists_mut().request_headers).push(reqlog::Header::new("If-None-Match", "*"));
+        }
+        r
+    }
+
+    fn of(rs: &[Record]) -> Vec<Table> {
+        let refs: Vec<&Record> = rs.iter().collect();
+        tables(rs, &Tables::of(&refs), start_us(&rs[0]))
+    }
+
+    /// A Delta table of three commits, each a file and its commit.
+    fn delta(held: [bool; 3]) -> Vec<Record> {
+        (0..3u64)
+            .flat_map(|n| {
+                let at = n as i64 * 1_000;
+                let file = format!(
+                    "d/part-0000{n}-3b9f0b3e-6d57-4a7e-9d2c-5b7a1c2d3e4f-c000.snappy.parquet"
+                );
+                [
+                    put(n * 2 + 1, at, 100.0, &file, false),
+                    put(
+                        n * 2 + 2,
+                        at + 400,
+                        50.0,
+                        &format!("d/_delta_log/{n:020}.json"),
+                        held[n as usize],
+                    ),
+                ]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_table_says_what_keeps_its_writers_apart() {
+        let t = &of(&delta([true; 3]))[0];
+        assert_eq!((t.guard, t.commits, t.free), (Guard::Condition, 3, 0));
+        assert_eq!(t.name, "b/d");
+        assert!(t.text.starts_with("several writers are safe"), "{}", t.text);
+
+        let t = &of(&delta([true, false, true]))[0];
+        assert_eq!((t.guard, t.free, t.first_free), (Guard::None, 1, Some(4)));
+        let t = &of(&delta([false; 3]))[0];
+        assert!(t.text.starts_with("one writer at a time"), "{}", t.text);
+
+        // Iceberg: a Hadoop catalog's names are raced for, another's are not
+        let ice = |name: &str| {
+            of(&[put(
+                1,
+                0,
+                5.0,
+                &format!("i/metadata/{name}.metadata.json"),
+                false,
+            )])
+        };
+        assert_eq!(ice("v2")[0].guard, Guard::None);
+        assert_eq!(
+            ice("00001-9a94cb5a-6cfb-4fa6-8e1d-46120689d90d")[0].guard,
+            Guard::Catalog
+        );
+
+        // Hudi: the lock in the table, not a condition on an instant
+        let instant = put(
+            9,
+            900,
+            5.0,
+            "h/.hoodie/timeline/20261231070815116_20261231070827942.commit",
+            false,
+        );
+        assert_eq!(of(std::slice::from_ref(&instant))[0].guard, Guard::None);
+        let lock = put(1, 0, 5.0, "h/.hoodie/.locks/table_lock.json", true);
+        assert_eq!(of(&[lock, instant])[0].guard, Guard::Lock);
+    }
+
+    #[test]
+    fn a_version_holds_its_files_and_how_long_they_waited() {
+        let t = &of(&delta([true; 3]))[0];
+        assert_eq!(t.waited_ms, Some(300.0));
+        let v = &t.versions[1];
+        assert_eq!((v.version.as_deref(), v.files, v.at), (Some("1"), 1, 4));
+        assert_eq!(
+            (v.from_ms, v.wrote_ms, v.sent_ms, v.to_ms),
+            (1000.0, 1100.0, 1400.0, 1450.0)
+        );
+
+        // (a file renamed into its version is that version's)
+        let t = &of(&[
+            put(
+                1,
+                0,
+                10.0,
+                "i/data/00000-0-9a94cb5a-6cfb-4fa6-8e1d-46120689d90d-0-00001.parquet",
+                false,
+            ),
+            put(
+                2,
+                50,
+                5.0,
+                "i/metadata/9a94cb5a-6cfb-4fa6-8e1d-46120689d90d.metadata.json",
+                false,
+            ),
+            put(3, 60, 5.0, "i/metadata/v2.metadata.json", false),
+        ])[0];
+        assert_eq!((t.commits, t.versions[0].files), (1, 1));
+
+        // past what is drawn, neighbours are one, and none is lost
+        let many: Vec<Record> = (0..100u64)
+            .map(|n| {
+                put(
+                    n + 1,
+                    n as i64 * 10,
+                    5.0,
+                    &format!("d/_delta_log/{n:020}.json"),
+                    true,
+                )
+            })
+            .collect();
+        let t = &of(&many)[0];
+        assert!(t.versions.len() <= COMMITS);
+        assert_eq!(t.versions.iter().map(|v| v.n).sum::<usize>(), 100);
+    }
 }

@@ -490,7 +490,7 @@ pub(crate) fn joined_in_order(
 /// data, or whose deletes come before what replaces them; none of any
 /// other. `start` in µs: the first request's. `formats`: a request of it is
 /// a table format's.
-pub(crate) fn publishing(records: &[Record], start: i64, formats: bool) -> Option<Publishing> {
+pub fn publishing(records: &[Record], start: i64, formats: bool) -> Option<Publishing> {
     let mut tables = Vec::new();
     if formats {
         let logs = Tables::of(&records.iter().collect::<Vec<_>>());

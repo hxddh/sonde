@@ -537,6 +537,7 @@ pub(crate) fn said(level: &'static str, t: Phrase, episodes: Vec<usize>) -> Obse
         keeps_bytes: false,
         timed_ids: Vec::new(),
         fixes: Vec::new(),
+        mend: None,
         callers: Vec::new(),
         sdk: None,
         identity: String::new(),

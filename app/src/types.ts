@@ -671,6 +671,8 @@ export interface Observation {
   savesCost?: number;
   /** What to change in the program, by SDK; an engine's own setting first, when an engine sent its requests. */
   fixes?: Fix[];
+  /** Who can make its change: the program's `code`, a `setting` (of `of`, else the bucket's), or `library`: the requests are `of`'s own, and no change is known that leaves them out. */
+  mend?: { who: "code" | "setting" | "library"; of?: string };
   /** Where in the program its requests came from (`x-sonde-caller`), most first; an imported log's: who sent them (an IAM principal). `file`, `line` and `function` when `place` is a place in code. */
   callers?: { place: string; file?: string; line?: number; function?: string; requests: number }[];
   /** The SDK that sent them, from their user agent ("boto3 1.34"). */
@@ -1477,6 +1479,10 @@ export interface Publishing {
   moreSteps?: number;
   /** `gone`: deleted, its replacement not written yet; `early`: the marker is there, and not all it speaks for. */
   gaps: { as: "gone" | "early"; fromMs: number; toMs: number; objects: number }[];
+  /** Each table it committed to, most commits first. `guard`: what keeps two writers apart (`none`: some of its commits
+   * went with nothing); `versions`: files begun, the last one there, the commit sent, answered; neighbours together (`n`). */
+  tables?: { format: string; name: string; guard: "condition" | "lock" | "catalog" | "none"; commits: number; free: number; waitedMs?: number; versions: { version?: string; n: number; at: number; files: number; fromMs: number; wroteMs: number; sentMs: number; toMs: number; held: boolean }[]; phrases?: Phrase[]; text: string }[];
+  moreTables?: number;
   basis: Basis;
   phrases?: Phrase[];
   text: string;
@@ -1521,7 +1527,7 @@ export interface Overwritten {
 /** What must hold for the run to have been right, and that nothing in it makes sure of (`Why.premises`). `phrases` of
  * each: what must hold, what breaks it, how to make sure of it. */
 export interface Premises {
-  premises: { kind: "oneVersion" | "takenAsDone" | "inOrder" | "alone" | "stillMissing" | "nothingAfter" | "noOnesInUse" | "sameDeleted"; times: number; keys: number; key: string; looked?: string; acted?: string; at: number; windowMs?: [number, number]; text: string; breaks: string; ensure: string; phrases?: Phrase[]; trial?: string }[];
+  premises: { kind: "oneWriter" | "oneVersion" | "takenAsDone" | "inOrder" | "alone" | "stillMissing" | "nothingAfter" | "noOnesInUse" | "sameDeleted"; times: number; keys: number; key: string; looked?: string; acted?: string; at: number; windowMs?: [number, number]; text: string; breaks: string; ensure: string; phrases?: Phrase[]; trial?: string }[];
   more?: number;
   /** From each look at a key to what went by it: `broken`, another write came in it; `held`, a condition held it. */
   windows?: { key: string; kind: string; fromMs: number; toMs: number; broken?: boolean; held?: boolean; look: number; act: number }[];

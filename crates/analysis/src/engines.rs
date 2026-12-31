@@ -16,6 +16,7 @@ use reqlog::Record;
 use serde::Serialize;
 use sonde_proxy::part::{Format, Part, part_of};
 
+use crate::episode::{Mend, Observation};
 use crate::fixes::Fix;
 use crate::phrase::Phrase;
 
@@ -481,7 +482,8 @@ pub fn fix_for(said: &Phrase, engine: Engine, rs: &[&Record], records: &[Record]
             "# the S3A magic committer (Hadoop 3.3+): no rename\n# Spark (spark-defaults.conf), with its two committer classes:\nspark.hadoop.fs.s3a.committer.name=magic\nspark.sql.sources.commitProtocolClass=org.apache.spark.internal.io.cloud.PathOutputCommitProtocol\nspark.sql.parquet.output.committer.class=org.apache.spark.internal.io.cloud.BindingParquetOutputCommitter\n# Hadoop alone (core-site.xml): fs.s3a.committer.name = magic".into(),
             Some(setting("Hadoop s3a", "fs.s3a.committer.name", "magic", &[])),
         )),
-        _ if key == "obs.markers" => Some(fix(
+        // (s3a's setting alone: Arrow's C++ client writes markers too, and has none)
+        (_, Some(Tool::S3a)) if key == "obs.markers" => Some(fix(
             "# keep markers: no delete after each file written beneath one (the default from Hadoop 3.4.0;\n# every client of the bucket marker-aware: Hadoop 3.2.2+ or 3.3.1+)\nspark.hadoop.fs.s3a.directory.marker.retention=keep\n# Hadoop alone (core-site.xml): fs.s3a.directory.marker.retention = keep".into(),
             Some(setting(
                 "Hadoop s3a",
@@ -494,8 +496,119 @@ pub fn fix_for(said: &Phrase, engine: Engine, rs: &[&Record], records: &[Record]
     }
 }
 
+/// What an engine does inside itself, that no line of a program asks for:
+/// with no fix of its own known, no advice either ([`apply`]).
+const INSIDE: &[&str] = &[
+    "obs.crawl",
+    "obs.listed",
+    "obs.rangeagain",
+    "obs.nearranges",
+    "obs.wholeread",
+    "obs.headget",
+    "obs.hot.head",
+    "obs.headlisted",
+    "obs.deletes",
+    "obs.pages",
+    "obs.markers",
+    "obs.rename",
+    "obs.small.parts",
+    "obs.storedasked",
+    "obs.connections",
+];
+
+/// The findings whose words go on with what to do: said without it when no
+/// one can ([`Mend`]).
+const TOLD: &[(&str, &str)] = &[
+    ("obs.crawl", "obs.crawl.own"),
+    ("obs.rangeagain", "obs.rangeagain.own"),
+    ("obs.nearranges", "obs.nearranges.own"),
+    ("obs.wholeread", "obs.wholeread.own"),
+    ("obs.headget", "obs.headget.own"),
+    ("obs.headget.one", "obs.headget.one.own"),
+    ("obs.hot.head", "obs.hot.head.own"),
+    ("obs.headlisted", "obs.headlisted.own"),
+    ("obs.deletes", "obs.deletes.own"),
+    ("obs.pages", "obs.pages.own"),
+    ("obs.markers", "obs.markers.own"),
+    ("obs.small", "obs.small.own"),
+    ("obs.smallreads", "obs.smallreads.own"),
+];
+
+impl Engine {
+    /// As it is named to a reader: the table format, else the tool.
+    fn name(&self) -> Option<&'static str> {
+        let tool = self.tool.map(|t| match t {
+            Tool::DuckDB => "DuckDB",
+            Tool::Rclone => "rclone",
+            Tool::S5cmd => "s5cmd",
+            Tool::Trino => "Trino",
+            Tool::S3a => "Hadoop s3a",
+        });
+        self.format.map(Format::name).or(tool)
+    }
+}
+
+/// Whether a request is about a table's own bookkeeping (its log, its
+/// markers), not its rows.
+fn bookkeeping(r: &Record) -> bool {
+    r.key
+        .as_deref()
+        .and_then(part_of)
+        .is_some_and(|p| !p.is_content() && !p.is_guess())
+}
+
+/// Who can make a finding's change, once its fixes are known; what no one
+/// can is said without advice, and saves nothing.
+fn mend(o: &mut Observation, engine: Engine, from_library: bool, rs: &[&Record]) {
+    let Some(key) = o.phrases.first().map(|p| p.key) else {
+        return;
+    };
+    let kind = crate::profile::kind_of_phrase(key);
+    let of = |s: Option<&str>| s.map(str::to_string);
+    if let Some(f) = o.fixes.first() {
+        o.mend = Some(if f.sdk != "config" || from_library {
+            Mend {
+                who: "code",
+                of: None,
+            }
+        } else {
+            let whose = (f.setting.as_ref().map(|s| s.engine.as_str()))
+                .or_else(|| engine.format.map(Format::name));
+            Mend {
+                who: "setting",
+                of: of(whose),
+            }
+        });
+        return;
+    }
+    let Some(name) = engine.name() else {
+        return;
+    };
+    let inside = INSIDE.contains(&key) || INSIDE.contains(&kind);
+    // (what its rows cost is the program's to change: how much it writes at once)
+    let own = matches!(kind, "obs.small" | "obs.smallreads" | "obs.hot")
+        && !rs.is_empty()
+        && rs.iter().all(|r| bookkeeping(r));
+    if !inside && !own {
+        return;
+    }
+    o.mend = Some(Mend {
+        who: "library",
+        of: of(Some(name)),
+    });
+    if let Some((_, plain)) = TOLD.iter().find(|(k, _)| *k == key) {
+        o.phrases[0].key = plain;
+        o.text = crate::phrase::en(&o.phrases);
+    }
+    (o.saving, o.saving_text) = (None, None);
+    (o.saves_requests, o.saves_ms, o.saves_bytes) = (0, 0.0, 0);
+    o.saved_ids.clear();
+    o.kept_ids.clear();
+}
+
 /// A finding's fixes once its engine is known: the engine's own first,
-/// and an SDK's code only when the program calls an SDK itself.
+/// and an SDK's code only when the program calls an SDK itself; and who can
+/// make them ([`Mend`]).
 pub fn apply(
     o: &mut crate::episode::Observation,
     engine: Engine,
@@ -518,12 +631,12 @@ pub fn apply(
             .all(|r| crate::profile::is_read(r) && crate::profile::folder_of(r) == folder)
             .then(|| format!("s3://{}", folder.trim_end_matches('/')))
     };
-    let own = library
-        .and_then(|l| match said.key {
-            "obs.serial" => crate::tools::fix_for("obs.serial.reads", l, &one_folder()?),
-            key => crate::tools::fix_for(key, l, &at),
-        })
-        .or_else(|| fix_for(said, engine, rs, records));
+    let theirs = library.and_then(|l| match said.key {
+        "obs.serial" => crate::tools::fix_for("obs.serial.reads", l, &one_folder()?),
+        key => crate::tools::fix_for(key, l, &at),
+    });
+    let from_library = theirs.is_some();
+    let own = theirs.or_else(|| fix_for(said, engine, rs, records));
     if library.is_some() {
         // a setting of the store's or a general one is still a fix; an
         // SDK's code is none, nor is the SDKs' setting beside the
@@ -534,6 +647,13 @@ pub fn apply(
         // the program calls no SDK itself: an SDK's code is no fix
         o.fixes.retain(|f| f.sdk == "config");
     }
+    if said.key == "obs.markers"
+        && engine.tool.is_none()
+        && rs.iter().any(|r| user_agent(r).is_some())
+    {
+        // (a client that is not Hadoop's reads none of its settings)
+        o.fixes.retain(|f| f.sdk != "config");
+    }
     if let Some(f) = own {
         // the engine's setting in place of a store's or a general one
         if f.setting.is_some() || said.key == "obs.orphans" {
@@ -541,6 +661,7 @@ pub fn apply(
         }
         o.fixes.insert(0, f);
     }
+    mend(o, engine, from_library, rs);
 }
 
 /// Files looked at for where a setting is set: the program's own sources

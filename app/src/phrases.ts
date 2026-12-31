@@ -81,7 +81,8 @@ export const observationSaving = (o: Observation): string | null => (o.saving ? 
 
 /** Why an observation matters, for the card it shows on hover: the key of its first phrase. */
 export const observationWhy = (o: Observation): string | null => {
-  const key = o.phrases?.[0]?.key;
+  // (said without its advice, a finding is still of its kind)
+  const key = o.phrases?.[0]?.key.replace(/\.own$/, "");
   if (!key) return null;
   const k = `why.${key.startsWith("obs.orphans") ? "obs.orphans" : key.startsWith("obs.prefixrate") ? "obs.prefixrate" : key}`;
   const s = t(k as Key);

@@ -3132,6 +3132,7 @@ pub fn findings(trials: &[Trial]) -> Vec<crate::episode::Observation> {
                 timed_ids: Vec::new(),
                 fixes: f.advice.as_ref().map(fixes_for).unwrap_or_default(),
                 // each line that sent one given up, `where`'s first (41.0)
+                mend: None,
                 callers: if f.callers.is_empty() {
                     f.at.as_ref()
                         .and_then(|w| w.caller.clone())

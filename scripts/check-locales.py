@@ -65,7 +65,7 @@ FAMILIES = {
     "board.": "whole data traffic latency errors where",
     "data.": "used idle over failed",
     "data.as.": "first again copied left new same replaced failed",
-    "publish.": "write mark delete risk",
+    "publish.": "write mark delete risk wait commit free",
     "publish.risk.": "gone early",
     "aftermath.": "wentOn stopped unknown again told",
     "aftermath.about.": "wentOn stopped unknown again told",

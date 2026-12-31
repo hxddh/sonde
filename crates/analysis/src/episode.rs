@@ -2055,6 +2055,16 @@ fn loose_one(f: Format, rs: Vec<&Record>, tables: &Tables) -> Episode {
     build(Shape::Step, Some(f), title, rs)
 }
 
+/// Who can make a finding's change ([`Observation::mend`]).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Mend {
+    /// `code`, `setting` or `library`.
+    pub who: &'static str,
+    /// Whose setting, or whose requests: `Hadoop s3a`, `Iceberg`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub of: Option<String>,
+}
+
 /// Something worth knowing about a run.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -2105,6 +2115,12 @@ pub struct Observation {
     /// What to change in the program, by SDK.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fixes: Vec<crate::fixes::Fix>,
+    /// Who can make its change: `code` (the program's own), `setting` (of
+    /// the table, the engine or the bucket), or `library`: the requests are an
+    /// engine's or a table format's own, and no change to the code or a setting is
+    /// known to leave them out (54.0). None where the change is not told.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mend: Option<Mend>,
     /// Where in the program its requests were sent from, most first, when
     /// the program says (`x-sonde-caller`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

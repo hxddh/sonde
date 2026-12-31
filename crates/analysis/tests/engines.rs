@@ -418,3 +418,52 @@ fn where_a_setting_is_set_is_found_in_the_programs_folder() {
     };
     assert_eq!(locate(d, &none), None);
 }
+
+/// Who can make a finding's change (54.0): what an engine does inside
+/// itself is said without advice, and saves nothing; the program's own calls
+/// are its code's, and an engine's setting its own.
+#[test]
+fn a_finding_says_who_can_make_its_change() {
+    let hudi = "Hadoop 3.4.2 aws-sdk-java/2.29.52 md/io#sync";
+    // a table's folders walked one by one
+    let walk = |ua: &str, root: &str| -> Vec<Record> {
+        (0..40)
+            .map(|i| {
+                let mut r = req(i + 1, i as i64 * 20, "ListObjectsV2", "", 200, ua);
+                r.key = None;
+                r.lists_mut().query = vec![
+                    ("list-type".into(), "2".into()),
+                    ("prefix".into(), format!("{root}part={i}/").into()),
+                    ("delimiter".into(), "/".into()),
+                ];
+                r
+            })
+            .collect()
+    };
+    let mut rs = walk(hudi, "t/");
+    rs.push(req(
+        100,
+        1_000,
+        "PutObject",
+        "t/.hoodie/timeline/20261231070815116.commit.requested",
+        200,
+        hudi,
+    ));
+    let obs = findings(&rs);
+    let own = of(&obs, "obs.crawl.own");
+    assert_eq!(own.mend.as_ref().map(|m| m.who), Some("library"), "{own:?}");
+    assert!(!own.text.contains("instead") && own.saves_requests == 0);
+    assert_eq!(own.kind, "obs.crawl");
+
+    let mut code = walk("Boto3/1.44.0 md/Botocore#1.44.0", "in/");
+    code.truncate(40);
+    let obs = findings(&code);
+    let o = of(&obs, "obs.crawl");
+    assert_eq!(o.mend.as_ref().map(|m| m.who), Some("code"), "{o:?}");
+    assert!(o.text.contains("instead") && o.saves_requests > 0);
+
+    let obs = findings(&head_get("duckdb/v1.4.0(linux_amd64) cpp"));
+    let o = of(&obs, "obs.headget");
+    let m = o.mend.as_ref().unwrap();
+    assert_eq!((m.who, m.of.as_deref()), ("setting", Some("DuckDB")));
+}

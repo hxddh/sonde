@@ -238,7 +238,7 @@ Exit 4 when the dry run would delete any.
 | `--by retry` | What its retries cost: the time the run stood still for them, the calls, attempts, bytes and money, by operation and line. |
 | `--by data` | What became of the bytes: read once, read again, copied to another key, left unread; written new, the same as was there, replaced, failed. Each folder and line its own row (`--all`: every one). |
 | `--by order` | Requests sent one after another: what each loop takes now and 8 at once, in how many rounds, and what the rest wait for. Modelled. |
-| `--by publish` | The order it published in: what it wrote, its markers and pointers (`_SUCCESS`, `latest.json`) and what it deleted, with the stretches in which a crash leaves less than there was, or a marker of data not there yet. |
+| `--by publish` | The order it published in: what it wrote, its markers and pointers (`_SUCCESS`, `latest.json`) and what it deleted, with the stretches in which a crash leaves less than there was, or a marker of data not there yet; and each table's versions (54.0): what each brought, how long its files waited for the commit, and whether a condition, a lock or a catalog held it. |
 | `--by history` | What a few of its objects went through: each version of those written more than once, from its write until it was replaced, and how many reads saw it. |
 | `--by origin` | Where its keys came from (47.0): its requests by kind and folder, what gave each its keys (a listing, an object read before, a write of its own, nothing it shows), the most in flight at once, and the most had each been sent as soon as its key was known. Modelled. |
 | `--by failure` | What became of each call that failed (48.0): sent again and answered, or never answered, and then the program ended with an error or went on and ended with exit code 0. |
@@ -707,6 +707,7 @@ and `check` does not fail on them. `sonde run` says up to three; `sonde show --b
 
 | Kind | What must hold | What makes sure |
 |---|---|---|
+| `oneWriter` | no one else commits to the table meanwhile: its commits went with no condition, or took no lock (54.0) | said for its format: a commit service (`S3DynamoDBLogStore`), a catalog, a lock provider |
 | `alone` | no one else writes an object between its read and the write back | `If-Match` with the ETag read |
 | `stillMissing` | no one else makes it between the look that found nothing and the write | `If-None-Match: *` |
 | `oneVersion` | no one writes an object while it is read in pieces | `If-Match` with the first answer's ETag |
@@ -716,6 +717,9 @@ and `check` does not fail on them. `sonde run` says up to three; `sonde show --b
 | `nothingAfter` | what comes after the last listing is another run's to read | list until nothing new is there |
 | `noOnesInUse` | what was stored within the hour is no one's in use when it is deleted | delete only what is older |
 
+- A table's own files, and names no one else would write (a UUID's, a temporary folder's), rest on nothing said here: the
+  table's commits do, once. `show` says of each table that several writers are safe, where a condition, a lock or its
+  catalog makes them so.
 - One a finding says broke in this run is the finding's, not said again.
 - Read from the requests: a lock, or one writer by design, is not seen. [`--trial=other-writer,new-file`](trials.md#what-it-rests-on)
   shows what the run is worth when one does not hold.
@@ -742,6 +746,11 @@ program that does not call the SDK.
 own calls, not in an SDK the program does not call: one commit for the batches, `DeltaTable` opened once and passed on,
 `pl.scan_parquet` of the folder, `allow_delayed_open`. Each was made in a program of that tool, and its requests counted
 ([how often it is right](accuracy.md#from-the-problem-to-its-end)).
+
+Each finding says who can make its change (`mend.who`): `code` (the program's own calls), `setting` (of the engine or
+table `mend.of`, else the bucket's), or `library`: the requests are the engine's own (Hudi listing its folders, Iceberg
+reading its metadata again) and no change to the code or a setting is known to leave them out. Those are said without
+advice and count in no saving; `show` folds them into one line, `--all` says each. Absent where it is not told.
 
 The CLI edits nothing: an agent sets `key` to `value` at `where`, and `run --verdict` says whether it worked. The
 app's *Change FILE:LINE…* shows the edit as a diff and writes that line alone on confirm, with Undo; Run again says

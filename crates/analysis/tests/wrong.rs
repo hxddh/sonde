@@ -532,7 +532,7 @@ struct Charts {
 fn why(r: &Run) -> Charts {
     let start = r.records[0].time.timestamp_micros();
     Charts {
-        publishing: sonde_analysis::publish::publishing(&r.records, start),
+        publishing: sonde_analysis::publish::publishing(&r.records, start, true),
         history: sonde_analysis::history::history(&r.records, start),
     }
 }

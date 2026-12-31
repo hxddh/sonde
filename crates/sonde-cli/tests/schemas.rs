@@ -1712,6 +1712,7 @@ async fn every_json_output_is_as_its_schema_says() {
         )
         .await;
     holds("show", &table);
+    assert_eq!(table["why"]["publishing"]["tables"][0]["format"], "Delta");
     // a program of several functions and processes (its whole time, the ways
     // to its requests, each process; 45.0)
     {
@@ -1773,6 +1774,19 @@ async fn every_json_output_is_as_its_schema_says() {
             send("PutObject", format!("out/{folder}/_SUCCESS"), 9.0);
             send("PutObject", format!("out/{folder}/y.json"), 9.0);
         }
+        // more tables than are told, their commits held to nothing (54.0)
+        for n in 0..8 {
+            send(
+                "PutObject",
+                format!(
+                    "t{n}/part-0000{n}-3b9f0b3e-6d57-4a7e-9d2c-5b7a1c2d3e4f-c000.snappy.parquet"
+                ),
+                9.0,
+            );
+            for v in 0..2 {
+                send("PutObject", format!("t{n}/_delta_log/{v:020}.json"), 9.0);
+            }
+        }
         for key in ["s/1.json", "s/2.json", "s/3.json", "s/4.json"] {
             for _ in 0..60 {
                 send("GetObject", key.into(), 9.0);
@@ -1821,6 +1835,11 @@ async fn every_json_output_is_as_its_schema_says() {
         let gaps = shown["why"]["publishing"]["gaps"].as_array().unwrap();
         assert!(gaps.iter().any(|g| g["as"] == "gone"), "{gaps:?}");
         assert!(gaps.iter().any(|g| g["as"] == "early"), "{gaps:?}");
+        let tables = &shown["why"]["publishing"];
+        assert_eq!(tables["moreTables"], 2, "{tables}");
+        assert_eq!(tables["tables"][0]["guard"], "none");
+        assert_eq!(tables["tables"][0]["versions"][0]["files"], 1);
+        assert_eq!(shown["why"]["premises"]["premises"][0]["kind"], "oneWriter");
         let object = &shown["why"]["history"]["objects"][0];
         assert_eq!(object["outlived"], 1, "{object}");
         assert_eq!(shown["why"]["over"]["unread"], 14);
@@ -1886,6 +1905,12 @@ async fn every_json_output_is_as_its_schema_says() {
                 );
             }
         }
+        // (a look and a write held to it)
+        send(&mut published.records, "GetObject", "held.json", 38, None);
+        send(&mut published.records, "PutObject", "held.json", 39, None);
+        (published.records.last_mut().unwrap().lists_mut())
+            .request_headers
+            .push(reqlog::Header::new("If-Match", "\"1\""));
         send(&mut published.records, "GetObject", "state.json", 40, None);
         send(&mut published.records, "PutObject", "state.json", 41, None);
         let came = published.clone();
