@@ -2,6 +2,7 @@
 // on its Output: its terminal and then its output lined up beside its operations.
 
 import { expect, test } from "nsh/test";
+import { versionMarks } from "../src/ui/plots/objects";
 import { pauseName, sh } from "./shell";
 import { againToItsEnd, live, pressFor, commitsText, copiesText, passedOverText, pathsText, reachUp, throttledText, elsewhereCommand, fileUrl, gridText, importRun, language, openDemo, openExample, desktop, place, reach, runCommand, scrollTo, runText, runView, runAction, runMenu, open, slow, pressable } from "./helpers";
 
@@ -1835,3 +1836,17 @@ test("an agent is asked about a run: the case is read first, its claims are held
   expect(app.shows("id:picture-before")).toBe(true);
   expect(app.shows("id:picture-after")).toBe(true);
 }, 120000);
+
+test("a table's row of versions: the last commit is seen at the plot's end, and files written in a moment before a long wait", async () => {
+  const version = { n: 1, at: 1, files: 1, held: true };
+  const marks = versionMarks([{ ...version, fromMs: 2, wroteMs: 3, sentMs: 4, toMs: 5 }, { ...version, fromMs: 100, wroteMs: 101, sentMs: 9999, toMs: 10000 }], 10000);
+  const wide = (tone: string) => marks.filter((m) => m.tone === tone).map((m) => Math.round(m.to - m.from));
+  // (computing: a commit; store: its files; around: their wait)
+  expect(wide("computing")).toEqual([40, 40]);
+  expect(marks.filter((m) => m.tone === "computing")[1].to).toBe(10000);
+  expect(wide("store")[wide("store").length - 1]).toBe(40);
+  expect(wide("around")).toEqual([9960 - 140]);
+  // nothing lies over anything
+  const s = [...marks].sort((a, b) => a.from - b.from);
+  expect(s.every((m, i) => i === 0 || m.from >= s[i - 1].to)).toBe(true);
+});

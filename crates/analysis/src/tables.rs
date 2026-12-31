@@ -195,7 +195,11 @@ pub(crate) fn tables(records: &[Record], of: &Tables, start: i64) -> Vec<Table> 
             table(key, w, start)
         })
         .collect();
-    out.sort_by(|a, b| (b.commits.cmp(&a.commits)).then_with(|| a.name.cmp(&b.name)));
+    out.sort_by(|a, b| {
+        (b.commits.cmp(&a.commits))
+            .then_with(|| a.name.cmp(&b.name))
+            .then_with(|| a.format.name().cmp(b.format.name()))
+    });
     out
 }
 

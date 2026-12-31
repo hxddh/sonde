@@ -54,11 +54,22 @@ const VERSION = { files: DOES.write, wait: { tone: "around", swatch: "bg-state-a
 const tablesOf = (p: Publishing) => p.tables ?? [];
 const tableSaid = (x: TableOf) => upper(say(x.phrases, x.text));
 const versionsOf = (p: Publishing) => tablesOf(p).flatMap((x) => x.versions);
-/** A version as pieces of its table's row. */
-const versionMarks = (v: TableOf["versions"][number]) => [
-  ...(v.files ? [{ from: v.fromMs, to: v.wroteMs, tone: VERSION.files.tone }, { from: v.wroteMs, to: v.sentMs, tone: VERSION.wait.tone }] : []),
-  { from: v.sentMs, to: v.toMs, tone: v.held ? VERSION.commit.tone : VERSION.free.tone },
-];
+type Toned = Mark & { tone: string };
+/** What is left of marks where others lie over them. */
+const under = (marks: Toned[], over: Mark[]): Toned[] =>
+  over.reduce((left, o) => left.flatMap((m) => (o.to <= m.from || o.from >= m.to ? [m] : [{ ...m, to: o.from }, { ...m, from: o.to }].filter((x) => x.to > x.from))), marks);
+/** A table's versions as pieces of its row: each commit wide enough to be seen, its files before it, and their wait in what is left. */
+export const versionMarks = (versions: TableOf["versions"], most: number): Toned[] => {
+  const all = versions.map((v) => ({ v, sent: seen({ from: v.sentMs, to: v.toMs }, most) }));
+  const commits = all.map(({ v, sent }) => ({ ...sent, tone: v.held ? VERSION.commit.tone : VERSION.free.tone }));
+  const wrote = all.filter(({ v }) => v.files > 0);
+  const files = under(wrote.map(({ v, sent }) => {
+    const from = Math.max(0, Math.min(v.fromMs, sent.from - most * SEEN));
+    return { from, to: Math.max(v.wroteMs, from + most * SEEN), tone: VERSION.files.tone };
+  }), commits);
+  const waits = under(wrote.filter(({ v }) => v.sentMs > v.wroteMs).map(({ v }) => ({ from: v.wroteMs, to: v.sentMs, tone: VERSION.wait.tone })), [...commits, ...files]);
+  return [...commits, ...files, ...waits];
+};
 
 export const hasPublishing = (w: Why | null | undefined) => (w?.publishing?.steps.length ?? 0) + (w?.publishing?.tables?.length ?? 0) > 0;
 export const publishingSaid = (p: Publishing) => upper(say(p.phrases, p.text));
@@ -84,8 +95,7 @@ export function PublishOrder(props: { why: Why; picked: Picked | null; onPick: (
   type Row = { does: Does; name: string; place?: string; requests: number; marks: (Mark & { tone?: string })[]; lines: string[] };
   const most = computed(() => Math.max(1e-9, ...p().steps.flatMap((s) => s.spans.map((x) => x.toMs)), ...versionsOf(p()).map((v) => v.toMs), ...p().gaps.map((g) => g.toMs)));
   const rows = computed((): Row[] => [
-    // (only the commit is made wide enough to be seen: its files and their wait are as long as they were)
-    ...tablesOf(p()).map((x) => ({ does: "table" as const, name: x.name, requests: 0, marks: x.versions.flatMap((v) => versionMarks(v).map((m, i, all) => (i === all.length - 1 ? { ...m, ...seen(m, most()) } : m))), lines: tableLines(x) })),
+    ...tablesOf(p()).map((x) => ({ does: "table" as const, name: x.name, requests: 0, marks: versionMarks(x.versions, most()), lines: tableLines(x) })),
     ...p().steps.map((s) => ({ does: s.does, name: s.on, place: s.place, requests: s.requests, marks: s.spans.map((x) => seen({ from: x.fromMs, to: x.toMs }, most())), lines: [`${t(`publish.${s.does}`)} · ${t("runs.requestsN", { n: s.requests })}`, `+${duration(s.spans[0].fromMs)} – +${duration(s.spans[s.spans.length - 1].toMs)}`, ...(s.place ? [s.place] : [])] })),
     ...(p().gaps.length ? [{ does: "risk" as const, name: t("publish.atRisk"), requests: 0, marks: p().gaps.map((g) => seen({ from: g.fromMs, to: g.toMs }, most())), lines: [...p().gaps.slice(0, 3).map(riskSaid), ...(p().gaps.length > 3 ? ["…"] : [])] }] : []),
   ]);
