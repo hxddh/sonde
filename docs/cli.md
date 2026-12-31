@@ -750,7 +750,7 @@ own calls, not in an SDK the program does not call: one commit for the batches, 
 Each finding says who can make its change (`mend.who`): `code` (the program's own calls), `setting` (of the engine or
 table `mend.of`, else the bucket's), or `library`: the requests are the engine's own (Hudi listing its folders, Iceberg
 reading its metadata again) and no change to the code or a setting is known to leave them out. Those are said without
-advice and count in no saving; `show` folds them into one line, `--all` says each. Absent where it is not told.
+advice and count in no saving; `show` folds them into one line, `--all` says each. Absent where sonde does not know.
 
 The CLI edits nothing: an agent sets `key` to `value` at `where`, and `run --verdict` says whether it worked. The
 app's *Change FILE:LINE…* shows the edit as a diff and writes that line alone on confirm, with Undo; Run again says

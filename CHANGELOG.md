@@ -2,6 +2,52 @@
 
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org).
 
+## [54.0.0] - 2026-12-31
+
+Table formats, told right: what is committed, whether several writers are safe, and who can make a change.
+
+### Added
+
+- **Of each table, whether several writers are safe**, in one sentence: its commits are held by a condition, a lock or the catalog, or by nothing,
+  and then one writer at a time is.
+- **Each finding says who can make its change**: your code, a setting of the engine, the table or the bucket, or no one but the library.
+- **The picture of the order of publishing has a row for each table**: every version's files, how long they waited for their commit, the commit, and
+  those that went with nothing to hold them. Also `show --by publish`.
+- **Lance's branches, tags and blobs, Icechunk's commits and DuckLake's files** are read as what they are.
+- JSON: `mend`, `why.publishing.tables`, the premise `oneWriter`, and the formats `Icechunk` and `DuckLake`.
+
+### Changed
+
+- **Breaking: what an engine does inside itself is said without advice**, and is in no saving. Jobs of Hudi, Spark and others were told to change what
+  only their makers can. [What moves in the JSON](docs/contract.md).
+- **Breaking: a table's own files are no longer each a thing the run rests on.** Their names are theirs alone; what matters is said once, of
+  the table.
+- For contributors: nineteen jobs of today's engines (Iceberg v3 and Hudi on Spark, Paimon, Delta, Lance, Daft, Ray and others) are recorded
+  each night and held to what is true of them, and a recording of each is held on every change.
+- Small updates of what sonde builds on.
+
+### Fixed
+
+- **Files committed later in the run were said to be in no version.** A job that writes its files and commits them seconds after, as large ones
+  do, was told that it had left them behind.
+- pyiceberg was told of an option of pyarrow it has no way to pass on, and clients that are not Hadoop's of a setting of s3a.
+
+### 中文
+
+把表格式说对：哪些文件已提交、多个写者同时写是否安全、该由谁来改。
+
+- 新增**每张表用一句话说明多个写者是否安全**：提交由条件写、锁或目录服务（catalog）保护；或者没有任何保护，那就同一时间只能有一个写者。
+- 新增**每个问题都说明该由谁来改**：你的代码，引擎、表或桶的设置，还是只有库的作者能改。
+- 新增**「发布顺序」图里每张表一行**：每个版本的文件、文件等待提交的时间、提交本身，以及没有任何保护的提交。`show --by publish` 里也有。
+- 新增识别 **Lance 的分支、标签和 blob，Icechunk 的提交，DuckLake 的数据文件**。
+- 新增 JSON 字段：`mend`、`why.publishing.tables`，前提 `oneWriter`，格式 `Icechunk` 和 `DuckLake`。
+- **不兼容变更：引擎内部的行为只作说明，不再给建议**，也不计入可节省的量。以前 Hudi、Spark 等作业会被要求修改只有引擎作者才能改的地方。[JSON 的变化](docs/contract.md)。
+- **不兼容变更：表自己的文件不再逐个列为运行的前提。** 它们的名字本来就不会重复；真正要紧的，按表说一次。
+- 面向贡献者：每晚录制 19 个当前版本引擎的作业（Spark 上的 Iceberg v3 和 Hudi、Paimon、Delta、Lance、Daft、Ray 等），与事实逐一核对；每次改动还会核对留存的录制。
+- 变更：更新了几个小依赖。
+- 修复：**运行中稍后才提交的文件，被说成不属于任何版本。** 先写文件、几秒后再提交的作业（大作业往往如此）会被误报为留下了无主文件。
+- 修复：建议 pyiceberg 使用一个它无法传递的 pyarrow 选项；向不是 Hadoop 的客户端推荐 s3a 的设置。
+
 ## [53.0.0] - 2026-12-30
 
 A latency is the store's, wherever it is said, and a large run is read in half the time.

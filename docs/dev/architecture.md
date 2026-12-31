@@ -78,6 +78,7 @@ The proxy (`sonde-proxy`) re-signs each request, answers in the store's place un
 | `moved.rs` | which writes put a content some answer before had said (a copy, the same again), and which answers were left |
 | `aftermath.rs` | what became of each failure: answered when sent again, sent again later, given up, passed over |
 | `premises.rs` | what must hold for the run to be right and nothing in it makes sure of, and the window each had to hold for |
+| `tables.rs` | each table's commits: the files each took in, how long they waited, and what keeps two writers apart |
 | `came.rs` | what came to the folders it lists, when each was asked for, and what was missed |
 | `taken.rs` | the names listed and the bytes downloaded, against those used |
 | `over.rs` | what wrote over what: a content put where another stood, by whom, and whether anything had read it |
