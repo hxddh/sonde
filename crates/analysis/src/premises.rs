@@ -128,6 +128,10 @@ impl Rest<'_> {
     fn key(&self) -> String {
         self.of.clone().unwrap_or_else(|| name(self.act))
     }
+    /// Whether the run saw it not hold, and nothing it sent kept it.
+    fn went(&self) -> bool {
+        self.broken && !self.held
+    }
 }
 
 fn name(r: &Record) -> String {
@@ -409,9 +413,10 @@ pub(crate) fn premises<'a>(
             .places()
             .chain(tables.iter().map(|t| format!("{}/", t.name))))
         .collect();
-        rests.retain(|r| !of_table(r, &logs, &roots));
+        // (one the run saw broken is said, whatever the name)
+        rests.retain(|r| r.went() || !of_table(r, &logs, &roots));
         // (what it wrote itself under a name of its own is no one else's to write)
-        let pieces = |r: &Rest| r.kind == Kind::OneVersion && holds_uuid(&r.key());
+        let pieces = |r: &Rest| r.kind == Kind::OneVersion && !r.went() && holds_uuid(&r.key());
         if rests.iter().any(pieces) {
             let made: HashSet<(Option<&str>, Option<&str>)> = (records.iter())
                 .filter(|r| writes_object(r))
@@ -451,12 +456,7 @@ pub(crate) fn premises<'a>(
         .filter_map(|r| Some((r, r.look?, span(r)?)))
         .collect();
     picked.sort_by_key(|(r, _, (from, to))| {
-        (
-            !(r.broken && !r.held),
-            r.held,
-            std::cmp::Reverse(to - from),
-            r.act.id,
-        )
+        (!r.went(), r.held, std::cmp::Reverse(to - from), r.act.id)
     });
     let more_windows = picked.len().saturating_sub(WINDOWS);
     picked.truncate(WINDOWS);
@@ -466,7 +466,7 @@ pub(crate) fn premises<'a>(
             kind: r.kind,
             from_ms: ms(from),
             to_ms: ms(to),
-            broken: r.broken && !r.held,
+            broken: r.went(),
             held: r.held,
             look: l.id,
             act: r.act.id,
@@ -767,5 +767,65 @@ fn premise(
         ensure: phrases[2].en(),
         phrases,
         trial,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two pieces of an object of a name no one else would make, and it
+    /// written before them, between them or not at all.
+    #[test]
+    fn a_name_of_its_own_is_no_promise_the_run_saw_broken() {
+        let rec = |id: u64, method: &str, kind: &str, key: &str| {
+            let mut r = Record {
+                id,
+                time: chrono::DateTime::from_timestamp(1_700_000_000 + id as i64, 0).unwrap(),
+                method: method.into(),
+                kind: kind.into(),
+                bucket: Some("b".into()),
+                key: Some(key.into()),
+                status: Some(200),
+                latency_ms: 5.0,
+                ..Default::default()
+            };
+            if method == "GET" {
+                let range = format!("bytes={}-{}", id * 10, id * 10 + 9);
+                (r.lists_mut().request_headers).push(reqlog::Header::new("Range", range));
+            }
+            r
+        };
+        let said = |key: &str, wrote: u64| {
+            let mut rs = vec![
+                rec(2, "GET", "GetObject", key),
+                rec(4, "GET", "GetObject", key),
+            ];
+            rs.push(rec(wrote, "PUT", "PutObject", key));
+            rs.sort_by_key(|r| r.id);
+            let start = start_us(&rs[0]);
+            let of = premises(&rs, rests(&rs, &[]), &[], &[], start)?;
+            Some((of.premises[0].kind, of.windows[0].broken))
+        };
+        let own = "in/45b57830-3fc9-4b50-8e13-7f26a844d400.parquet";
+        assert_eq!(said(own, 1), None);
+        assert_eq!(said(own, 3), Some((Kind::OneVersion, true)));
+        assert_eq!(said("in/a.parquet", 1), Some((Kind::OneVersion, false)));
+        // in a table's folder too
+        let table = "_delta_log/00000000000000000001.json";
+        let part = "part-00000-45b57830-3fc9-4b50-8e13-7f26a844d400.parquet";
+        let mut rs = vec![rec(1, "PUT", "PutObject", table)];
+        for (id, method, kind) in [
+            (2, "GET", "GetObject"),
+            (3, "PUT", "PutObject"),
+            (4, "GET", "GetObject"),
+        ] {
+            rs.push(rec(id, method, kind, part));
+        }
+        let start = start_us(&rs[0]);
+        let of = |rs: &[Record]| premises(rs, rests(rs, &[]), &[], &[], start).is_some();
+        assert!(of(&rs));
+        rs.remove(2);
+        assert!(!of(&rs));
     }
 }
