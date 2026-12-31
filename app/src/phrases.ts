@@ -83,7 +83,7 @@ export const observationSaving = (o: Observation): string | null => (o.saving ? 
 export const observationWhy = (o: Observation): string | null => {
   const key = o.phrases?.[0]?.key;
   if (!key) return null;
-  const k = `why.${key === "obs.orphans.one" ? "obs.orphans" : key.startsWith("obs.prefixrate") ? "obs.prefixrate" : key}`;
+  const k = `why.${key.startsWith("obs.orphans") ? "obs.orphans" : key.startsWith("obs.prefixrate") ? "obs.prefixrate" : key}`;
   const s = t(k as Key);
   return s === k ? null : s;
 };

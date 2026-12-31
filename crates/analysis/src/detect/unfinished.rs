@@ -18,19 +18,31 @@ pub(super) fn unfinished(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) 
     }
 }
 
-/// Files of a format written with no commit after them (`obs.orphans`).
+/// Files of a format no commit of the run took (`obs.orphans`), and those
+/// written again under other names before one.
 pub(super) fn orphans(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
-    let total = ctx.total;
-    let orphans = ctx.of_episodes(&|e| e.title_says("loose.uncommitted"));
-    if !orphans.is_empty() {
-        let n = orphans.len();
-        let impact = ctx.requests_of(&orphans);
-        out.push(
-            warn(
-                p("obs.orphans", &[("n", n.to_string()), ("s", plural(n))]),
-                orphans,
-            )
-            .weigh(impact, 0, total),
-        );
+    let mut of = ctx.of_episodes(&|e| e.title_says("loose.uncommitted"));
+    let again = ctx.of_episodes(&|e| e.title_says("loose.again"));
+    let said = |key, n: usize| p(key, &[("n", n.to_string()), ("s", plural(n))]);
+    let mut phrases = Vec::new();
+    if !of.is_empty() {
+        phrases.push(said("obs.orphans", of.len()));
     }
+    if !again.is_empty() {
+        let key = match of.is_empty() {
+            true => "obs.orphans.again",
+            false => "obs.orphans.also",
+        };
+        phrases.push(said(key, again.len()));
+    }
+    if phrases.is_empty() {
+        return;
+    }
+    of.extend(again);
+    of.sort_unstable();
+    let impact = ctx.requests_of(&of);
+    let mut found = warn(phrases[0].clone(), of);
+    found.text = crate::phrase::en(&phrases);
+    found.phrases = phrases;
+    out.push(found.weigh(impact, 0, ctx.total));
 }

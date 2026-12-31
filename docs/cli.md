@@ -631,7 +631,7 @@ line). Beside it: a [replayed](#what-limits-a-run) range. How both are reckoned:
 | `obs.checksum` | uploads a non-AWS store refused for a checksum the SDK added unasked; a warning | `when_required`, or `AWS_REQUEST_CHECKSUM_CALCULATION=when_required` |
 | `obs.pool` | the limit is `concurrency` and more at once got more done, or it cannot be told (`obs.pool.untold`) | a pool twice the most at once ([what limits a run](#what-limits-a-run)) |
 | `obs.unfinished` | multipart uploads never completed or aborted | a lifecycle rule |
-| `obs.orphans` | a table's files written with no commit after them | the table's cleanup |
+| `obs.orphans` | a table's files no commit of the run came after, or written again under other names before it ([which](recording.md#operations-not-requests)) | the table's cleanup |
 | `obs.rename`, `obs.markers` | Hadoop s3a: commits by rename, directory markers deleted | the magic committer; keep markers |
 | `trial` | a fault scenario not survived (`trial\|cut-body`; broke: a warning): why, the request, its line ([trials](trials.md)); no saving | the SDK's retries, a per-attempt timeout, a body read to its end, or the rule |
 

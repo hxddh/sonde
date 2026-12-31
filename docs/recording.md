@@ -323,7 +323,11 @@ the one that refreshes its credentials and sends the request again itself (boto3
   tables written at once are each their own steps); a completed multipart upload is one write.
 - A Parquet file is a table's when the run touched that table's log: its folder's name (`data/`) says nothing.
 - Lookups across numbered files (SlateDB's newest WAL) are their own step.
-- Files with no commit within 2 s are reported as written without one.
+- Files with no commit within 2 s are their own step, followed to the table's next commit: committed (their names say
+  the commit, as Hudi's do, or the run read them after it); not known (a commit came, and which files it names is not
+  recorded); written again (the same bytes in the same folder under other names before the commit); or no commit in the
+  run. An Iceberg catalog commits outside the store: files written up to the manifest list are said to be its. Only
+  the last two but the catalog's are a finding (`obs.orphans`).
 
 **Findings** follow ([the kinds](cli.md#findings)). Notes common to nearly every step of a format are said once among
 the operations; a retry, a lost race (412) and a slow request are in the operation and the charts, not findings.

@@ -5,7 +5,7 @@
 use serde::Serialize;
 
 /// A storage format sonde recognizes from keys.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 pub enum Format {
     SlateDB,
     Iceberg,
@@ -167,6 +167,22 @@ impl Part {
                 | PaimonHint
                 | PaimonSchema(_)
         )
+    }
+}
+
+impl Part {
+    /// Whether a write of this part says which files its table has from
+    /// then on: a commit, where a hint, a checkpoint or a schema names none.
+    pub fn names_files(&self) -> bool {
+        use Part::*;
+        match self {
+            HudiInstant { action, .. } => {
+                self.commits() && !matches!(action.as_str(), "clean" | "rollback" | "savepoint")
+            }
+            IcebergVersionHint | DeltaCheckpoint | DeltaLastCheckpoint | HudiProperties
+            | PaimonHint | PaimonSchema(_) => false,
+            _ => self.commits(),
+        }
     }
 }
 
