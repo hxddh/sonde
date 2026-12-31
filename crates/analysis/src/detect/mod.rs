@@ -433,6 +433,15 @@ impl<'a> Ctx<'a> {
             .collect()
     }
 
+    /// Whether a request is to a ready-made tool's own store.
+    pub(crate) fn in_store(&self, id: u64) -> bool {
+        let of = self
+            .owner
+            .get(id)
+            .and_then(|i| self.episodes.get(i as usize));
+        of.is_some_and(|e| e.format.is_some_and(|f| !f.is_table()))
+    }
+
     pub(crate) fn of_episodes(&self, f: &dyn Fn(&Episode) -> bool) -> Vec<usize> {
         self.episodes
             .iter()

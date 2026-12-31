@@ -982,6 +982,17 @@ fn a_key_two_look_for_and_both_write() {
         l.request_headers.push(Header::new("x-sonde-path", way));
     }
     assert!(waits.found("obs.raced").is_none());
+    // one that read what it wrote before it wrote it again (kopia's own file)
+    let mut again = run(105, false);
+    let mut read = again.records[0].clone();
+    read.id = 99;
+    read.status = Some(200);
+    read.time = again.records[2].time
+        + chrono::Duration::microseconds((again.records[2].latency_ms * 1000.0) as i64);
+    read.latency_ms = 0.1;
+    again.records[3].time = read.time + chrono::Duration::milliseconds(5);
+    again.records.push(read);
+    assert!(again.found("obs.raced").is_none());
 }
 
 #[test]

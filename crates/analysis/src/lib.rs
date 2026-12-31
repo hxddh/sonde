@@ -54,6 +54,7 @@ pub mod share;
 pub mod signals;
 pub mod split;
 pub mod stored;
+mod stores;
 pub mod summary;
 pub mod tables;
 pub mod taken;

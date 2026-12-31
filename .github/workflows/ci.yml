@@ -462,6 +462,18 @@ jobs:
         with:
           path: ~/.cache/sonde-engines
           key: engine-jars-${{ hashFiles('tools/engines/run.py') }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version: stable, cache: false }
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/sonde-tools
+          key: engine-tools-${{ hashFiles('tools/engines/requirements/*.go') }}
+      - name: The tools
+        # (restic, kopia, Litestream, rclone: built once a version, held to Go's checksum database)
+        timeout-minutes: 15
+        run: |
+          export GOBIN="$HOME/.cache/sonde-tools"
+          [ -x "$GOBIN/restic" ] || xargs -n 1 go install -ldflags=-s < tools/engines/requirements/tools.go
       - name: The engines
         timeout-minutes: 15
         run: |
@@ -470,6 +482,7 @@ jobs:
             python -m venv "$RUNNER_TEMP/engines/$(basename "$env" .txt)"
             retry "$RUNNER_TEMP/engines/$(basename "$env" .txt)/bin/pip" install -r "$env"
           done
+          cp ~/.cache/sonde-tools/* "$RUNNER_TEMP/engines/tools/bin/"
       - run: cargo build --locked -p sonde-cli
       - run: python tools/engines/run.py --sonde target/debug/sonde --pythons "$RUNNER_TEMP/engines" --out "$RUNNER_TEMP/recorded"
       - name: What sonde says of each is so

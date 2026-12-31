@@ -16,9 +16,30 @@ pub enum Format {
     Paimon,
     Icechunk,
     DuckLake,
+    // a ready-made tool's own store: its keys name no [`Part`]
+    #[serde(rename = "restic")]
+    Restic,
+    #[serde(rename = "kopia")]
+    Kopia,
+    Litestream,
+    ClickHouse,
+    #[serde(rename = "DVC")]
+    Dvc,
+    #[serde(rename = "MLflow")]
+    Mlflow,
 }
 
 impl Format {
+    /// Whether it is a table format, not a tool's own store (a backup's, a
+    /// database's blobs, a cache of files).
+    pub fn is_table(self) -> bool {
+        use Format::*;
+        !matches!(
+            self,
+            Restic | Kopia | Litestream | ClickHouse | Dvc | Mlflow
+        )
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Format::SlateDB => "SlateDB",
@@ -29,6 +50,12 @@ impl Format {
             Format::Paimon => "Paimon",
             Format::Icechunk => "Icechunk",
             Format::DuckLake => "DuckLake",
+            Format::Restic => "restic",
+            Format::Kopia => "kopia",
+            Format::Litestream => "Litestream",
+            Format::ClickHouse => "ClickHouse",
+            Format::Dvc => "DVC",
+            Format::Mlflow => "MLflow",
         }
     }
 }
@@ -258,7 +285,7 @@ pub fn data_of(format: Format) -> Option<Part> {
         Format::Delta => Some(Part::DeltaData),
         Format::Hudi => Some(Part::HudiData),
         Format::Paimon => Some(Part::PaimonData),
-        Format::SlateDB | Format::Lance | Format::Icechunk | Format::DuckLake => None,
+        _ => None,
     }
 }
 

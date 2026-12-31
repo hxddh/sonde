@@ -345,6 +345,165 @@ def litdata():
     assert sum(1 for _ in ds) == 400
 
 
+# ---------------------------------------------------------------- ready-made tools, each with a store of its own
+
+def sh(*args, **env):
+    """A command of this Python's own `bin`, where run.py finds the tools too."""
+    import pathlib
+    import subprocess
+
+    bin = pathlib.Path(sys.executable).parent
+    env = {**os.environ, "PATH": f"{bin}{os.pathsep}{os.environ['PATH']}", **env}
+    return subprocess.run(args, env=env, check=True, stdout=subprocess.PIPE, text=True).stdout
+
+
+def folder(n=40, size=20_000):
+    """A folder of `n` files, the same bytes in every run."""
+    import pathlib
+    import random
+
+    at, some = pathlib.Path(tempfile.mkdtemp()) / "files", random.Random(7)
+    at.mkdir()
+    for i in range(n):
+        (at / f"{i}.bin").write_bytes(some.randbytes(size))
+    return at
+
+
+@job
+def restic():
+    at = folder()
+    env = {"RESTIC_REPOSITORY": f"s3:{URL}/{B}/restic", "RESTIC_PASSWORD": "test", "RESTIC_CACHE_DIR": tempfile.mkdtemp()}
+    sh("restic", "init", **env)
+    sh("restic", "backup", str(at), **env)
+    (at / "0.bin").write_text("new")
+    sh("restic", "backup", str(at), **env)
+    sh("restic", "forget", "--keep-last", "1", "--prune", **env)
+    assert "no errors were found" in sh("restic", "check", "--read-data", **env)
+
+
+@job
+def kopia():
+    at, home = folder(), tempfile.mkdtemp()
+    env = {"KOPIA_PASSWORD": "test", "KOPIA_CONFIG_PATH": f"{home}/kopia.config", "KOPIA_CACHE_DIRECTORY": f"{home}/cache", "KOPIA_LOG_DIR": f"{home}/log", "KOPIA_CHECK_FOR_UPDATES": "false"}
+    sh("kopia", "repository", "create", "s3", "--bucket", B, "--prefix", "kopia/", "--endpoint", HOST, "--disable-tls", "--access-key", KEY, "--secret-access-key", SECRET, **env)
+    sh("kopia", "snapshot", "create", str(at), **env)
+    sh("kopia", "snapshot", "verify", **env)
+    sh("kopia", "maintenance", "run", "--full", **env)
+
+
+@job
+def litestream():
+    import pathlib
+    import sqlite3
+
+    at = pathlib.Path(tempfile.mkdtemp())
+    (at / "ls.yml").write_text(f"dbs:\n  - path: {at}/db\n    replica:\n      url: s3://{B}/ls\n      endpoint: {URL}\n      force-path-style: true\n      region: {REGION}\n")
+    # (the job it runs writes to SQLite alone)
+    (at / "w.py").write_text(
+        f"import sqlite3, time\nc = sqlite3.connect('{at}/db', isolation_level=None)\nc.execute('pragma journal_mode=wal')\nc.execute('create table t (a)')\n"
+        "for i in range(5):\n    c.execute('insert into t values (?)', (i,))\n    time.sleep(1.1)\n"
+    )
+    sh("litestream", "replicate", "-config", str(at / "ls.yml"), "-exec", f"{sys.executable} {at}/w.py")
+    sh("litestream", "restore", "-config", str(at / "ls.yml"), "-o", str(at / "back"), str(at / "db"))
+    assert sqlite3.connect(at / "back").execute("select count(*) from t").fetchone() == (5,)
+
+
+@job
+def rclone():
+    at = folder()
+    env = {"RCLONE_S3_PROVIDER": "Other", "RCLONE_S3_ENV_AUTH": "true", "RCLONE_S3_ENDPOINT": URL, "RCLONE_S3_REGION": REGION, "RCLONE_CONFIG": os.devnull}
+    sh("rclone", "sync", str(at), f":s3:{B}/rc", **env)
+    sh("rclone", "check", str(at), f":s3:{B}/rc", **env)
+
+
+@job
+def clickhouse():
+    from chdb import session
+
+    s = session.Session(f"{tempfile.mkdtemp()}/ch")
+    s.query("create database d")
+    disk = f"disk(type=s3, endpoint='{URL}/{B}/ch/', access_key_id='{KEY}', secret_access_key='{SECRET}')"
+    s.query(f"create table d.t (a UInt64, b String) engine = MergeTree order by a settings disk = {disk}")
+    for i in range(4):
+        s.query(f"insert into d.t select number + {i} * 1000, toString(number) from numbers(1000)")
+    s.query("optimize table d.t final")
+    assert str(s.query("select count() from d.t")).strip() == "4000"
+
+
+@job
+def dvc():
+    import pathlib
+    import shutil
+
+    at = pathlib.Path(tempfile.mkdtemp())
+    os.chdir(at)
+    shutil.copytree(folder(30, 500), at / "data")
+    env = {"DVC_NO_ANALYTICS": "1", "DVC_SITE_CACHE_DIR": f"{at}/site", "DVC_GLOBAL_CONFIG_DIR": f"{at}/conf", "DVC_SYSTEM_CONFIG_DIR": f"{at}/conf"}
+    sh("dvc", "init", "-q", "--no-scm", **env)
+    sh("dvc", "remote", "add", "-d", "r", f"s3://{B}/dvc", **env)
+    sh("dvc", "remote", "modify", "r", "endpointurl", URL, **env)
+    sh("dvc", "add", "-q", "data", **env)
+    sh("dvc", "push", **env)
+    shutil.rmtree(at / "data")
+    shutil.rmtree(at / ".dvc/cache")
+    sh("dvc", "pull", **env)
+    assert len(list((at / "data").iterdir())) == 30
+
+
+@job
+def mlflow():
+    os.environ.update(MLFLOW_ALLOW_FILE_STORE="true", MLFLOW_S3_ENDPOINT_URL=URL)
+    import mlflow
+
+    mlflow.set_tracking_uri(f"file://{tempfile.mkdtemp()}")
+    e = mlflow.create_experiment("e", artifact_location=f"s3://{B}/ml")
+    at = folder(20, 100)
+    with mlflow.start_run(experiment_id=e) as r:
+        for step in range(3):
+            mlflow.log_artifacts(str(at), f"step/{step}")
+    got = mlflow.artifacts.download_artifacts(run_id=r.info.run_id, dst_path=tempfile.mkdtemp())
+    assert sum(len(f) for _, _, f in os.walk(got)) == 60
+
+
+@job
+def hf_datasets():
+    import datasets
+
+    at = {"storage_options": {"client_kwargs": {"endpoint_url": URL}}}
+    d = datasets.Dataset.from_dict({"x": list(range(4000)), "t": ["w" * 200] * 4000})
+    d.save_to_disk(f"s3://{B}/hf/d", num_shards=4, **at)
+    assert len(datasets.load_from_disk(f"s3://{B}/hf/d", **at)) == 4000
+    for i in range(2):
+        d.shard(2, i).to_parquet(f"s3://{B}/hf/q/{i}.parquet", **at)
+    it = datasets.load_dataset("parquet", data_files=f"s3://{B}/hf/q/*.parquet", streaming=True, split="train", **at)
+    assert sum(1 for _ in it) == 4000
+
+
+@job
+def dask():
+    import dask.dataframe as dd
+    import pandas as pd
+
+    at = {"storage_options": {"client_kwargs": {"endpoint_url": URL}}}
+    d = dd.from_pandas(pd.DataFrame({"a": range(8000), "g": [i % 7 for i in range(8000)]}), npartitions=8)
+    d.to_parquet(f"s3://{B}/dk/p", write_metadata_file=True, **at)
+    assert dd.read_parquet(f"s3://{B}/dk/p", **at).groupby("g").a.sum().compute().sum() == 8000 * 7999 // 2
+
+
+@job
+def opendal():
+    import obstore
+    import opendal
+    from obstore.store import S3Store
+
+    op = opendal.Operator("s3", bucket=B, root="/op", endpoint=URL, region=REGION, access_key_id=KEY, secret_access_key=SECRET)
+    for i in range(6):
+        op.write(f"{i}.bin", bytes(300_000))
+    assert sum(len(op.read(e.path)) for e in op.list("/") if e.path.endswith(".bin")) == 1_800_000
+    st = S3Store(B, prefix="op", endpoint=URL, client_options={"allow_http": True})
+    assert sum(len(obstore.get(st, f"{i}.bin").bytes()) for i in range(6)) == 1_800_000
+
+
 if __name__ == "__main__":
     import botocore.session
 

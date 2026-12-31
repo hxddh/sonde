@@ -24,6 +24,8 @@ struct Job {
     premises: Vec<String>,
     #[serde(default)]
     says: Vec<String>,
+    #[serde(default)]
+    apart: bool,
 }
 
 fn json(v: impl serde::Serialize) -> String {
@@ -54,6 +56,25 @@ fn wrong(file: &Path, job: &Job) -> Vec<String> {
     }
     for o in a.observations.iter().filter(|o| o.level == "warn") {
         out.push(format!("warned of: {}", o.text));
+    }
+    if job.apart {
+        let named: std::collections::BTreeSet<String> = (run.records.iter())
+            .filter(|r| {
+                let agent = r
+                    .request_headers()
+                    .iter()
+                    .find(|h| h.name.eq_ignore_ascii_case("user-agent"));
+                !agent.is_some_and(|h| h.value.contains("Botocore"))
+            })
+            .filter_map(sonde_proxy::callers::caller)
+            .filter(|c| !c.contains(" sh"))
+            .collect();
+        if !named.is_empty() {
+            out.push(format!("sent by lines that sent nothing: {named:?}"));
+        }
+        for o in a.observations.iter().filter(|o| o.saves_requests > 0) {
+            out.push(format!("a saving no one can make: {}", o.text));
+        }
     }
     if let Some(f) = &job.format
         && !a

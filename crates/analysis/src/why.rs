@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use reqlog::Record;
 use serde::Serialize;
-use sonde_proxy::part::part_of;
+use sonde_proxy::part::{Format, part_of};
 
 use crate::depth::{DERIVED, MEASURED, MODELLED};
 use crate::episode::{Episode, RecordsById, Shape};
@@ -316,14 +316,14 @@ pub(crate) fn kinds(
         k.requests += e.records.len();
         k.down += e.bytes_down;
         k.up += e.bytes_up;
-        k.format |= e.format.is_some();
+        k.format |= e.format.is_some_and(Format::is_table);
         for r in e.records.iter().filter_map(|id| by_id.get(id)) {
             let bytes = r.response_bytes.get().unwrap_or(0);
             if repeated.contains(r.id) {
                 k.again += 1;
                 k.again_bytes += bytes;
             }
-            if e.format.is_some() && of_metadata(r) {
+            if e.format.is_some_and(Format::is_table) && of_metadata(r) {
                 k.metadata.requests += 1;
                 k.metadata.bytes += bytes + r.request_bytes.get().unwrap_or(0);
             }
@@ -1238,7 +1238,7 @@ pub(crate) fn why(
         aftermath = crate::aftermath::aftermath(records, header.program_exit);
     }
     let (whole, paths, went, own, lines, timeline) = laid;
-    let formats = episodes.iter().any(|e| e.format.is_some());
+    let formats = (episodes.iter()).any(|e| e.format.is_some_and(Format::is_table));
     let wall_ms = (to - from) as f64 / 1000.0;
     crate::at_once::parts! { records.len();
         rests [6] = crate::premises::rests(records, &batches);

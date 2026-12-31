@@ -401,6 +401,18 @@ pub fn fix_for(said: &Phrase, engine: Engine, rs: &[&Record], records: &[Record]
                 Some(setting("DuckDB", "enable_external_file_cache", "true", &[])),
             ))
         }
+        // litestream.io/reference/config: a replica's `sync-interval` (1s by
+        // default), a file of its own each time something was written
+        (Some(Format::Litestream), _) if key == "obs.small" => Some(fix(
+            "# litestream.yml, under the replica: a file every ten seconds, not each second (1s by default)\n# a crash loses what was written since the last one\nsync-interval: 10s".into(),
+            Some(setting("Litestream", "sync-interval", "10s", &[])),
+        )),
+        // ClickHouse's settings `async_insert`, `wait_for_async_insert`
+        // (both on by default in 26.12)
+        (Some(Format::ClickHouse), _) if key == "obs.small" => Some(fix(
+            "-- one data part for the inserts that come together, not one each; waiting keeps an insert's answer true\nSET async_insert = 1, wait_for_async_insert = 1;".into(),
+            Some(setting("ClickHouse", "async_insert", "1", &[])),
+        )),
         // rclone.org/s3: `--s3-no-head-object` (`no_head_object` in
         // rclone.conf), `--s3-upload-cutoff` (200Mi by default), and the
         // global `--tpslimit` (requests a second; off by default)
@@ -532,6 +544,8 @@ const TOLD: &[(&str, &str)] = &[
     ("obs.markers", "obs.markers.own"),
     ("obs.small", "obs.small.own"),
     ("obs.smallreads", "obs.smallreads.own"),
+    ("obs.polled", "obs.polled.own"),
+    ("obs.serial", "obs.serial.own"),
 ];
 
 impl Engine {
@@ -589,8 +603,18 @@ fn mend(o: &mut Observation, engine: Engine, from_library: bool, rs: &[&Record])
     let own = matches!(kind, "obs.small" | "obs.smallreads" | "obs.hot")
         && !rs.is_empty()
         && rs.iter().all(|r| bookkeeping(r));
-    if !inside && !own {
+    // a ready-made tool's requests are all its own to change, and the sizes
+    // of the files another copies are its user's
+    let tool = engine.format.is_some_and(|f| !f.is_table());
+    let copied = matches!(engine.tool, Some(Tool::Rclone | Tool::S5cmd))
+        && matches!(kind, "obs.small" | "obs.smallreads" | "obs.serial");
+    if !inside && !own && !tool && !copied {
         return;
+    }
+    if tool || copied {
+        o.level = "info";
+        // (said to go on with the advice left out)
+        o.phrases.retain(|p| !p.key.starts_with("obs.serial.r"));
     }
     o.mend = Some(Mend {
         who: "library",
