@@ -390,6 +390,9 @@ pub struct Publishing {
     pub tables: Vec<crate::tables::Table>,
     #[serde(skip_serializing_if = "is_zero")]
     pub more_tables: usize,
+    /// What each table rests on is of every one, drawn or not.
+    #[serde(skip)]
+    pub undrawn: Vec<crate::tables::Table>,
     pub basis: &'static str,
     pub phrases: Vec<Phrase>,
     pub text: String,
@@ -502,7 +505,6 @@ pub fn publishing(records: &[Record], start: i64, formats: bool) -> Option<Publi
         .map(|(b, root)| (b.to_string(), format!("{root}/")))
         .collect();
     let ordered = steps(records, start, &roots);
-    let (tables, more_tables) = crate::tables::told(tables);
     if tables.is_empty() {
         return ordered;
     }
@@ -512,6 +514,7 @@ pub fn publishing(records: &[Record], start: i64, formats: bool) -> Option<Publi
         gaps: Vec::new(),
         tables: Vec::new(),
         more_tables: 0,
+        undrawn: Vec::new(),
         basis: crate::depth::MEASURED,
         phrases: Vec::new(),
         text: String::new(),
@@ -540,7 +543,8 @@ pub fn publishing(records: &[Record], start: i64, formats: bool) -> Option<Publi
             .push(p("publish.tables.free", &[("n", free.to_string())]));
     }
     out.text = crate::phrase::en(&out.phrases);
-    (out.tables, out.more_tables) = (tables, more_tables);
+    (out.tables, out.undrawn) = crate::tables::told(tables);
+    out.more_tables = out.undrawn.len();
     Some(out)
 }
 
@@ -709,6 +713,7 @@ fn steps(records: &[Record], start: i64, roots: &[(String, String)]) -> Option<P
         gaps,
         tables: Vec::new(),
         more_tables: 0,
+        undrawn: Vec::new(),
         basis: crate::depth::MEASURED,
         text: crate::phrase::en(&phrases),
         phrases,

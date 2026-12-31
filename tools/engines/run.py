@@ -24,6 +24,7 @@ CENTRAL = "https://repo1.maven.org/maven2/"
 JARS = {
     "software/amazon/awssdk/bundle/2.29.52/bundle-2.29.52.jar": "62638f33045690c6bc5e496b54b0b2e89a9ad38cbedacdf6e017fea6bc85f55c",
     "org/apache/hadoop/hadoop-aws/3.4.2/hadoop-aws-3.4.2.jar": "d2d24e6b715b5656b9d238bf13b6682a07e2004dd36aad74a73aeb854319f4d9",
+    "org/apache/hudi/hudi-aws-bundle/1.2.1/hudi-aws-bundle-1.2.1.jar": "9284fba76d1e465fa669da0593bfe9bfb992b9bc567881f69b1f61eefb0a01ae",
     "org/apache/hudi/hudi-spark4.1-bundle_2.13/1.2.1/hudi-spark4.1-bundle_2.13-1.2.1.jar": "dd4cfcc5994fa4889b98b4c07716db0a46a894d31b714e7a6e6579b89e683bb5",
     "org/apache/iceberg/iceberg-aws-bundle/1.12.0/iceberg-aws-bundle-1.12.0.jar": "dd7e49ffa4ac9b215bed846581991259e3aec9bb2fa08d6cec029c46cd66d957",
     "org/apache/iceberg/iceberg-spark-runtime-4.1_2.13/1.12.0/iceberg-spark-runtime-4.1_2.13-1.12.0.jar": "3123c3798af642dd537230923548e013ef41cc28b6626e5225808cf5670a0f82",

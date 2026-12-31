@@ -147,8 +147,7 @@ def iceberg_spark_v3():
     assert s.sql("select file_format from c.n.t.all_delete_files").collect()[0][0] == "PUFFIN"
 
 
-@job
-def hudi_spark():
+def hudi(*writes):
     s = spark(
         **{
             "spark.serializer": "org.apache.spark.serializer.KryoSerializer",
@@ -157,12 +156,29 @@ def hudi_spark():
         }
     )
     names = {"recordkey": "id", "precombine": "ts", "partitionpath": "p"}
-    for i in range(2):
+    for i, how in enumerate(writes):
         w = s.range(i * 500, i * 500 + 800).selectExpr("id", "id as ts", "id % 3 as p").write.format("hudi").option("hoodie.table.name", "h")
         for k, v in names.items():
             w = w.option(f"hoodie.datasource.write.{k}.field", v)
+        for k, v in how.items():
+            w = w.option(f"hoodie.{k}", v)
         w.mode("append").save(f"s3a://{B}/hudi")
-    assert s.read.format("hudi").load(f"s3a://{B}/hudi").count() == 1300
+    assert s.read.format("hudi").load(f"s3a://{B}/hudi").count() == 300 + 500 * len(writes)
+
+
+@job
+def hudi_spark():
+    hudi({}, {})
+
+
+@job
+def hudi_lock():
+    lock = {
+        "write.concurrency.mode": "optimistic_concurrency_control",
+        "write.lock.provider": "org.apache.hudi.client.transaction.lock.StorageBasedLockProvider",
+        "clean.failed.writes.policy": "LAZY",
+    }
+    hudi({}, lock, lock)
 
 
 @job

@@ -4,6 +4,7 @@
 #
 #   env       the Python it runs in (requirements/ENV.txt)
 #   format    the table format, and `commits`, how many it made; none of a job that writes files alone
+#   free      how many of them nothing kept from another writer's, where `guard` is none and some were kept
 #   guard     what keeps two writers apart: condition, lock, catalog, none
 #   premises  what must hold for the run to be right, and nothing in it makes sure of
 #   says      a part of some operation's title
@@ -51,6 +52,15 @@ guard = "none"
 commits = 2
 premises = ["oneWriter"]
 says = ["deltacommit"]
+
+[hudi-lock]
+# (its first commit with no lock, the two after it under Hudi's own, a file in the table)
+env = "spark"
+format = "Hudi"
+guard = "none"
+commits = 3
+free = 1
+premises = ["oneWriter"]
 
 [paimon]
 # (its fsspec and s3fs's do not go together)

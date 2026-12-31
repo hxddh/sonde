@@ -22,7 +22,7 @@ Table formats, told right: what is committed, whether several writers are safe, 
   only their makers can. [What moves in the JSON](docs/contract.md).
 - **Breaking: a table's own files are no longer each a thing the run rests on.** Their names are theirs alone; what matters is said once, of
   the table.
-- For contributors: nineteen jobs of today's engines (Iceberg v3 and Hudi on Spark, Paimon, Delta, Lance, Daft, Ray and others) are recorded
+- For contributors: twenty jobs of today's engines (Iceberg v3 and Hudi on Spark, Paimon, Delta, Lance, Daft, Ray and others) are recorded
   each night and held to what is true of them, and a recording of each is held on every change.
 - Small updates of what sonde builds on.
 
@@ -43,7 +43,7 @@ Table formats, told right: what is committed, whether several writers are safe, 
 - 新增 JSON 字段：`mend`、`why.publishing.tables`，前提 `oneWriter`，格式 `Icechunk` 和 `DuckLake`。
 - **不兼容变更：引擎内部的行为只作说明，不再给建议**，也不计入可节省的量。以前 Hudi、Spark 等作业会被要求修改只有引擎作者才能改的地方。[JSON 的变化](docs/contract.md)。
 - **不兼容变更：表自己的文件不再逐个列为运行的前提。** 它们的名字本来就不会重复；真正要紧的，按表说一次。
-- 面向贡献者：每晚录制 19 个当前版本引擎的作业（Spark 上的 Iceberg v3 和 Hudi、Paimon、Delta、Lance、Daft、Ray 等），与事实逐一核对；每次改动还会核对留存的录制。
+- 面向贡献者：每晚录制 20 个当前版本引擎的作业（Spark 上的 Iceberg v3 和 Hudi、Paimon、Delta、Lance、Daft、Ray 等），与事实逐一核对；每次改动还会核对留存的录制。
 - 变更：更新了几个小依赖。
 - 修复：**运行中稍后才提交的文件，被说成不属于任何版本。** 先写文件、几秒后再提交的作业（大作业往往如此）会被误报为留下了无主文件。
 - 修复：建议 pyiceberg 使用一个它无法传递的 pyarrow 选项；向不是 Hadoop 的客户端推荐 s3a 的设置。

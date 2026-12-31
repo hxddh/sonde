@@ -1250,8 +1250,10 @@ pub(crate) fn why(
         retries = crate::retried::retried(records, &kinds, &kind_at, prices, wall_ms);
         critical [8] = crate::critical::critical(records, &kinds, &kind_at, (from, start, to));
     }
-    let tables = (publishing.as_ref()).map_or(&[][..], |p| &p.tables);
-    let premises = crate::premises::premises(records, rests, &folders, tables, start);
+    let tables: Vec<_> = (publishing.iter())
+        .flat_map(|p| p.tables.iter().chain(&p.undrawn))
+        .collect();
+    let premises = crate::premises::premises(records, rests, &folders, &tables, start);
     let came = crate::came::told(records, folders, start);
     Why {
         kinds,

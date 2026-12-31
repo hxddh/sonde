@@ -19,6 +19,7 @@ struct Job {
     format: Option<String>,
     guard: Option<String>,
     commits: Option<usize>,
+    free: Option<usize>,
     #[serde(default)]
     premises: Vec<String>,
     #[serde(default)]
@@ -77,6 +78,12 @@ fn wrong(file: &Path, job: &Job) -> Vec<String> {
                 out.push(format!(
                     "{} commits, not {:?}: {:?}",
                     t.commits, job.commits, t.versions
+                ));
+            }
+            if job.free.is_some_and(|n| n != t.free) {
+                out.push(format!(
+                    "{} with nothing to hold them, not {:?}: {:?}",
+                    t.free, job.free, t.versions
                 ));
             }
             if Some(t.format.name()) != job.format.as_deref() {

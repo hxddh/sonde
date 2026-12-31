@@ -450,7 +450,7 @@ fn publishing(a: &Analysis) -> Vec<String> {
                     from(c.from_ms),
                     output::duration(c.sent_ms - c.wrote_ms),
                     from(c.to_ms),
-                    if c.held { "" } else { "no condition" }.into(),
+                    if c.held { "" } else { "no condition or lock" }.into(),
                 ]
             })
             .collect();

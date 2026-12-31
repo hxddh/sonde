@@ -399,7 +399,7 @@ pub(crate) fn premises<'a>(
     records: &'a [Record],
     mut rests: Vec<Rest<'a>>,
     came: &[Folder],
-    tables: &[Table],
+    tables: &[&Table],
     start: i64,
 ) -> Option<Premises> {
     let mut roots: Vec<String> = Vec::new();
@@ -486,7 +486,7 @@ pub(crate) fn premises<'a>(
     let mut premises: Vec<Premise> = (groups.into_iter())
         .map(|((kind, looked, acted, _), all)| premise(kind, looked, acted, &all, came))
         .collect();
-    premises.extend(tables.iter().filter_map(one_writer));
+    premises.extend(tables.iter().filter_map(|t| one_writer(t)));
     if premises.is_empty() && windows.is_empty() {
         return None;
     }

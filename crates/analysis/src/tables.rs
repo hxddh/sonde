@@ -22,6 +22,8 @@ use sonde_proxy::part::{Format, Part, part_of};
 /// drawn as one.
 const TABLES: usize = 6;
 const COMMITS: usize = 24;
+/// Where Hudi keeps its locks, under the table's root.
+const LOCKS: &str = ".hoodie/.locks/";
 
 /// What keeps two writers of a table apart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -100,7 +102,44 @@ struct Work<'a> {
     from: i64,
     wrote: i64,
     commits: Vec<Raw<'a>>,
-    locked: bool,
+    /// When a lock in the table's folder was held.
+    locks: Vec<(i64, i64)>,
+}
+
+/// When a Hudi lock's file was held, from its own requests in order. It is
+/// taken by a conditional write after a read of it (or of a name not there),
+/// renewed by others with no read between, and let go by the last of these,
+/// or by a delete. (Hudi 1.2's `StorageBasedLockProvider`: letting go writes
+/// the file again, said to have expired; its content is not recorded.)
+fn held_spans(of: &[&Record]) -> Vec<(i64, i64)> {
+    let mut out = Vec::new();
+    // (taken at, the last write begun, how many)
+    let mut now: Option<(i64, i64, usize)> = None;
+    let mut read = false;
+    for r in of {
+        let at = start_us(r);
+        if r.method == "DELETE" {
+            if !r.is_error() {
+                out.extend(now.take().map(|(from, ..)| (from, at)));
+            }
+            read = false;
+        } else if !is_write(r) {
+            read = true;
+        } else if !r.is_error() && condition_of(r).is_some() {
+            match &mut now {
+                Some((_, last, n)) if !read => (*last, *n) = (at, n.saturating_add(1)),
+                _ => {
+                    // (one never seen let go: held until another took it, whose
+                    // read may have been a second writer's wait)
+                    out.extend(now.map(|(from, last, n)| (from, if n > 1 { last } else { at })));
+                    now = Some((end_us(r), at, 1));
+                }
+            }
+            read = false;
+        }
+    }
+    out.extend(now.map(|(from, last, n)| (from, if n > 1 { last } else { i64::MAX })));
+    out
 }
 
 /// The version a commit's part names, when it is one a writer races for:
@@ -135,14 +174,15 @@ pub(crate) fn tables(records: &[Record], of: &Tables, start: i64) -> Vec<Table> 
     writes.sort_unstable_by_key(|r| (start_us(r), r.id));
     let mut work: HashMap<Key, Work> = HashMap::new();
     // (a lock's file is no part of the table's log: `h/.hoodie/.locks/table_lock.json`)
-    let mut locks: Vec<(&str, &str)> = Vec::new();
+    let lock = |r: &Record| (r.key.as_deref()).is_some_and(|k| k.contains(LOCKS));
+    let mut locks: HashMap<(&str, &str), Vec<&Record>> = HashMap::new();
+    for r in records.iter().filter(|r| lock(r)) {
+        if let (Some(b), Some(k)) = (r.bucket.as_deref(), r.key.as_deref()) {
+            locks.entry((b, k)).or_default().push(r);
+        }
+    }
     for r in writes {
-        if let (Some(b), Some(k)) = (r.bucket.as_deref(), r.key.as_deref())
-            && let Some(i) = k.find(".hoodie/.locks/")
-        {
-            if condition_of(r).is_some() && !locks.contains(&(b, &k[..i])) {
-                locks.push((b, &k[..i]));
-            }
+        if lock(r) {
             continue;
         }
         let (Some((format, root)), Some(bucket), Some(key)) =
@@ -191,7 +231,14 @@ pub(crate) fn tables(records: &[Record], of: &Tables, start: i64) -> Vec<Table> 
     }
     let mut out: Vec<Table> = (work.into_iter())
         .filter_map(|(key, mut w)| {
-            w.locked = key.0 == Format::Hudi && locks.contains(&(key.1, key.2));
+            if key.0 == Format::Hudi {
+                for ((b, k), of) in &mut locks {
+                    if *b == key.1 && k.split_once(LOCKS).is_some_and(|(root, _)| root == key.2) {
+                        of.sort_by_key(|r| (start_us(r), r.id));
+                        w.locks.extend(held_spans(of));
+                    }
+                }
+            }
             table(key, w, start)
         })
         .collect();
@@ -239,13 +286,16 @@ fn table((format, bucket, root): Key, w: Work, start: i64) -> Option<Table> {
         _ => false,
     };
     // (a Hudi writer's instants are its own: no condition on their names keeps
-    // two of them from the same files, a lock does)
-    let held =
-        |c: &Raw| w.locked || catalog(c) || (format != Format::Hudi && condition_of(c.r).is_some());
+    // two of them from the same files, a lock held meanwhile does)
+    let locked =
+        |c: &Raw| (w.locks.iter()).any(|(from, to)| *from <= start_us(c.r) && end_us(c.r) <= *to);
+    let held = |c: &Raw| {
+        locked(c) || catalog(c) || (format != Format::Hudi && condition_of(c.r).is_some())
+    };
     let free: Vec<&Raw> = commits.iter().filter(|c| !held(c)).collect();
     let guard = if !free.is_empty() {
         Guard::None
-    } else if w.locked {
+    } else if format == Format::Hudi {
         Guard::Lock
     } else if commits.iter().any(catalog) {
         Guard::Catalog
@@ -269,7 +319,8 @@ fn table((format, bucket, root): Key, w: Work, start: i64) -> Option<Table> {
             Guard::Condition => "table.condition",
             Guard::Lock => "table.lock",
             Guard::Catalog => "table.catalog",
-            Guard::None if format == Format::Hudi => "table.unlocked",
+            Guard::None if format == Format::Hudi && m == n => "table.unlocked",
+            Guard::None if format == Format::Hudi => "table.unlocked.some",
             Guard::None if m == n => "table.free",
             Guard::None => "table.free.some",
         },
@@ -308,11 +359,10 @@ fn table((format, bucket, root): Key, w: Work, start: i64) -> Option<Table> {
     })
 }
 
-/// As many as are drawn, and how many are not.
-pub(crate) fn told(mut of: Vec<Table>) -> (Vec<Table>, usize) {
-    let more = of.len().saturating_sub(TABLES);
-    of.truncate(TABLES);
-    (of, more)
+/// Those drawn, and the rest.
+pub(crate) fn told(mut of: Vec<Table>) -> (Vec<Table>, Vec<Table>) {
+    let rest = of.split_off(TABLES.min(of.len()));
+    (of, rest)
 }
 
 #[cfg(test)]
@@ -403,8 +453,64 @@ mod tests {
             false,
         );
         assert_eq!(of(std::slice::from_ref(&instant))[0].guard, Guard::None);
-        let lock = put(1, 0, 5.0, "h/.hoodie/.locks/table_lock.json", true);
-        assert_eq!(of(&[lock, instant])[0].guard, Guard::Lock);
+        let lock = |id, at| put(id, at, 5.0, "h/.hoodie/.locks/table_lock.json", true);
+        let look = |id, at| Record {
+            method: "GET".into(),
+            kind: "GetObject".into(),
+            ..lock(id, at)
+        };
+        assert_eq!(
+            of(&[lock(1, 0), instant.clone()])[0].guard,
+            Guard::Lock,
+            "never let go"
+        );
+        // taken, renewed, let go: held between, and not before nor after, though it is taken again
+        let taken = |a: i64, b: i64| {
+            of(&[
+                look(1, a - 20),
+                lock(2, a),
+                lock(3, i64::midpoint(a, b)),
+                lock(4, b),
+                instant.clone(),
+                look(10, 5000),
+                lock(11, 5010),
+                lock(12, 5050),
+            ])
+            .remove(0)
+        };
+        assert_eq!(taken(100, 2000).guard, Guard::Lock);
+        assert_eq!(taken(100, 800).guard, Guard::None, "let go before");
+        assert_eq!(taken(1000, 2000).guard, Guard::None, "taken after");
+        // a second writer that looks while it waits lets go of nothing
+        let waited = [lock(1, 0), look(2, 500), instant.clone(), lock(3, 1500)];
+        assert_eq!(of(&waited)[0].guard, Guard::Lock);
+        // one of two commits under it
+        let later = Record {
+            key: Some("h/.hoodie/timeline/20261231070915116_20261231070927942.commit".into()),
+            ..put(20, 6000, 5.0, "", false)
+        };
+        let t = &of(&[lock(1, 0), lock(2, 2000), instant, later])[0];
+        assert_eq!((t.guard, t.commits, t.free), (Guard::None, 2, 1));
+        assert!(t.text.contains("1 of 2 commits"), "{}", t.text);
+    }
+
+    #[test]
+    fn a_table_past_those_drawn_still_rests_on_one_writer() {
+        let commit = |id: u64, table: usize, n: u64, held| {
+            let key = format!("t{table}/_delta_log/{n:020}.json");
+            put(id, id as i64 * 10, 5.0, &key, held)
+        };
+        let mut rs: Vec<Record> = (0..14)
+            .map(|i| commit(i + 1, i as usize / 2, i % 2, true))
+            .collect();
+        rs.push(commit(15, 9, 0, false));
+        let start = start_us(&rs[0]);
+        let of = crate::publish::publishing(&rs, start, true).unwrap();
+        assert_eq!((of.tables.len(), of.more_tables), (TABLES, 2));
+        assert!(of.text.contains("15 commits to 8 tables"), "{}", of.text);
+        let every: Vec<&Table> = of.tables.iter().chain(&of.undrawn).collect();
+        let rests = crate::premises::premises(&rs, Vec::new(), &[], &every, start).unwrap();
+        assert_eq!(rests.premises[0].key, "b/t9");
     }
 
     #[test]
