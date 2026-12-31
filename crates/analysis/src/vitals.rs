@@ -208,6 +208,19 @@ impl Process {
         self.name(s.call).is_some_and(|n| n.contains(VIA))
     }
 
+    /// Whether what it did at `t` may have sent a request: not a sleep, and
+    /// of one it can only have asked for, a wait for another process.
+    fn sends(&self, t: i64, asked: bool) -> bool {
+        let i = self.spans.partition_point(|s| s.from <= t);
+        let Some(s) = i.checked_sub(1).map(|i| &self.spans[i]) else {
+            return false;
+        };
+        match asked {
+            true => matches!(s.doing, Doing::Children | Doing::Network),
+            false => s.doing != Doing::Sleeping,
+        }
+    }
+
     /// What `of` says at `t`: when the looks before and after it say the
     /// same. `Err` when they do not, or are too far apart.
     fn at(&self, t: i64, of: impl Fn(&Span) -> i32) -> Result<i32, ()> {
@@ -223,6 +236,17 @@ impl Process {
             }
         }
     }
+}
+
+/// Whether a line can only have asked another process for what a client that
+/// runs in `runtime` alone sent: it is none of that runtime's, and in no
+/// package's call (which may well be what asks: pyspark's).
+fn asked(line: Option<&Arc<str>>, runtime: Option<&[&str]>) -> bool {
+    let (Some(line), Some(ends)) = (line, runtime) else {
+        return false;
+    };
+    let file = line.split(':').next().unwrap_or(line);
+    !line.contains(VIA) && !ends.iter().any(|e| file.ends_with(e))
 }
 
 /// What a run's file says of its program ([`self`]).
@@ -349,7 +373,13 @@ impl Vitals {
     /// The program's own line inside a call at `t` (µs of the epoch), when
     /// its processes say one alone; the path to it, and the process, when
     /// it is one.
-    fn call_at(&self, t: i64) -> Option<Called<'_>> {
+    ///
+    /// `runtime`: where the request's client runs in one alone, its files'
+    /// endings ([`sonde_proxy::callers::runtime_of`]). Of a process of
+    /// another, only one that waits for another says its line of it: one it started, or
+    /// one it asks over the network or through a package (55.0: a job that
+    /// wrote to SQLite, started by Litestream, was said to send its uploads).
+    fn call_at(&self, t: i64, runtime: Option<&[&str]>) -> Option<Called<'_>> {
         let mut one: Option<Called> = None;
         for ((pid, _), p) in &self.processes {
             let covers = p.spans.first().is_some_and(|s| s.from <= t)
@@ -359,6 +389,7 @@ impl Vitals {
             }
             match p.at(t, |s| s.call) {
                 Err(()) | Ok(SEVERAL) => return None,
+                Ok(i) if !p.sends(t, asked(p.name(i), runtime)) => {}
                 Ok(i) => match (p.name(i), one) {
                     (Some(n), Some(o)) if n != o.at => return None,
                     (Some(_), Some(mut o)) => {
@@ -397,7 +428,8 @@ impl Vitals {
             if named(r) {
                 continue;
             }
-            let Some(at) = self.call_at(start_us(r)) else {
+            let runtime = sonde_proxy::callers::runtime_of(r);
+            let Some(at) = self.call_at(start_us(r), runtime) else {
                 continue;
             };
             let of = r.lists.as_ref().map_or(0, |l| Arc::as_ptr(l) as usize);
@@ -840,6 +872,46 @@ mod tests {
             rs[2].lists.as_ref().unwrap(),
             rs[3].lists.as_ref().unwrap()
         ));
+    }
+
+    /// Litestream runs a job that writes to SQLite: the job sends nothing.
+    #[test]
+    fn a_program_of_another_runtime_is_named_only_by_what_waits_for_it() {
+        let named = |agent: &str, line: &str, doing: Doing| {
+            let mut l = places(0, &[line], &[[0, 100, 0, 0]]);
+            if let Line::Places(p) = &mut l {
+                p.doing = vec![doing as u8];
+            }
+            let mut v = Vitals::default();
+            v.add(l);
+            let mut r = sent(1, 50);
+            let headers = &mut r.lists_mut().request_headers;
+            headers.push(Header::new("user-agent", agent));
+            let mut rs = [r];
+            v.name_callers(&mut rs);
+            sonde_proxy::callers::caller(&rs[0]).is_some()
+        };
+        let go = "aws-sdk-go-v2/1.41.0 os/linux lang/go#1.27 api/s3#1.90.0";
+        for (agent, line, doing, said) in [
+            (go, "w.py:3 <module>", Doing::Sleeping, false),
+            (go, "w.py:3 <module>", Doing::Computing, false),
+            (go, "w.py:3 <module>", Doing::Children, true),
+            (go, "w.py:3 <module>", Doing::Network, true),
+            ("rclone/v1.70", "w.js:3 f", Doing::Unsaid, false),
+            (
+                "Hadoop 3.4, aws-sdk-java/2.29",
+                "e.py:3 f via pyspark",
+                Doing::Unsaid,
+                true,
+            ),
+            ("aws-sdk-java/2.29", "Etl.java:3 main", Doing::Unsaid, true),
+            ("aws-sdk-js/3.1", "etl.ts:3 main", Doing::Unsaid, true),
+            // a library that any program may hold, and what no line sends
+            ("object_store/0.13", "e.py:3 f", Doing::Computing, true),
+            ("object_store/0.13", "e.py:3 f", Doing::Sleeping, false),
+        ] {
+            assert_eq!(named(agent, line, doing), said, "{agent} {line} {doing:?}");
+        }
     }
 
     #[test]
