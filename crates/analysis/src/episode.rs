@@ -629,6 +629,15 @@ pub(crate) fn is_write(r: &Record) -> bool {
     matches!(r.method.as_str(), "PUT" | "POST" | "DELETE")
 }
 
+/// Whether what a key holds is another object once `r` is done: a part of an
+/// upload is none.
+fn writes_whole(r: &Record) -> bool {
+    matches!(
+        r.kind.as_str(),
+        "PutObject" | "CopyObject" | "CompleteMultipartUpload" | "DeleteObject"
+    )
+}
+
 pub(crate) fn header<'a>(r: &'a Record, name: &str) -> Option<&'a str> {
     r.request_headers()
         .iter()
@@ -1694,8 +1703,8 @@ struct Waiting<'a> {
     unsure: Vec<Group<'a>>,
     /// The tables whose metadata the run wrote itself.
     own: std::collections::HashSet<Table<'a>>,
-    /// The Hudi instants completed, of each table.
-    done: std::collections::HashMap<Table<'a>, std::collections::HashSet<String>>,
+    /// The Hudi instants completed of each table, and when.
+    done: std::collections::HashMap<Table<'a>, std::collections::HashMap<String, DateTime<Utc>>>,
 }
 
 struct Group<'a> {
@@ -1746,7 +1755,8 @@ impl<'a> Waiting<'a> {
             return;
         }
         let hudi = if let Some(Part::HudiInstant { instant, .. }) = &part {
-            (self.done.entry(table).or_default()).insert(instant.clone());
+            let done = self.done.entry(table).or_default();
+            done.entry(instant.clone()).or_insert(commit.time);
             true
         } else {
             false
@@ -1758,10 +1768,10 @@ impl<'a> Waiting<'a> {
                 // the files' names say whose they are
                 let done = &self.done[&table];
                 let of = |r: &Record| {
-                    r.key
-                        .as_deref()
-                        .and_then(instant_of)
-                        .map(|(i, sure)| (done.contains(i), sure))
+                    r.key.as_deref().and_then(instant_of).map(|(i, sure)| {
+                        // (a log file written once its instant was done has its base's)
+                        (done.get(i).is_some_and(|at| sure || r.time < *at), sure)
+                    })
                 };
                 if g.rs.iter().any(|r| of(r) == Some((false, true))) {
                     stay.push(g);
@@ -1788,7 +1798,7 @@ impl<'a> Waiting<'a> {
 
     /// The run is over: what no commit came after, and which of the others
     /// the run read once a commit was there.
-    fn settle(mut self, records: &[Record], out: &mut [Episode]) {
+    fn settle(mut self, records: &'a [Record], out: &mut [Episode]) {
         for (table, groups) in std::mem::take(&mut self.of) {
             // a catalog's commit is a request to the catalog: the run wrote
             // the list of its files and never the table's metadata
@@ -1807,19 +1817,22 @@ impl<'a> Waiting<'a> {
         if self.unsure.is_empty() {
             return;
         }
-        let mut read: std::collections::HashMap<(Option<&str>, &str), DateTime<Utc>> =
+        // each file's writes and reads, in order: a read is of the write
+        // before it, which may be another group's
+        let place = |r: &'a Record| Some((r.bucket.as_deref(), r.key.as_deref()?));
+        let mut uses: std::collections::HashMap<_, Vec<&Record>> =
             (self.unsure.iter().flat_map(|g| &g.rs))
-                .filter_map(|r| Some(((r.bucket.as_deref(), r.key.as_deref()?), r.time)))
+                .filter_map(|r| Some((place(r)?, Vec::new())))
                 .collect();
-        for r in records
-            .iter()
-            .filter(|r| r.method == "GET" && !r.is_error())
-        {
-            if let Some(k) = r.key.as_deref()
-                && let Some(at) = read.get_mut(&(r.bucket.as_deref(), k))
+        for r in records.iter().filter(|r| !r.is_error()) {
+            if (r.method == "GET" || writes_whole(r))
+                && let Some(of) = place(r).and_then(|k| uses.get_mut(&k))
             {
-                *at = r.time.max(*at);
+                of.push(r);
             }
+        }
+        for of in uses.values_mut() {
+            of.sort_by_key(|r| (r.time, r.id));
         }
         for g in &self.unsure {
             let Some(at) = g.committed else { continue };
@@ -1833,9 +1846,12 @@ impl<'a> Waiting<'a> {
                 .peekable();
             let known = data.peek().is_some()
                 && data.all(|r| {
-                    (r.key.as_deref())
-                        .and_then(|k| read.get(&(r.bucket.as_deref(), k)))
-                        .is_some_and(|t| *t > at)
+                    let Some(of) = place(r).and_then(|k| uses.get(&k)) else {
+                        return false;
+                    };
+                    let then = of.iter().skip_while(|u| (u.time, u.id) <= (r.time, r.id));
+                    then.take_while(|u| u.method == "GET" || g.rs.iter().any(|w| w.id == u.id))
+                        .any(|u| u.method == "GET" && u.time > at)
                 });
             if known {
                 g.say("loose.committed", at, out);
@@ -3396,6 +3412,23 @@ mod tests {
             title(&read, 1),
             "1 file written, committed 4.00 s later (100 B)"
         );
+        // written again before anything read it: a write is no read, and a
+        // read after it is of what it wrote
+        let mut twice = vec![
+            put(1, 0, part),
+            put(2, 4_000, commit),
+            put(3, 5_000, part),
+            put(4, 9_000, "lake/t/_delta_log/00000000000000000004.json"),
+        ];
+        let unknown =
+            |rs: &[Record], id| title(rs, id).ends_with("which files it names is not recorded");
+        assert!(unknown(&twice, 1) && unknown(&twice, 3));
+        twice.push(rec(5, 9_500, "GET", "GetObject", Some(part), 200));
+        assert!(unknown(&twice, 1));
+        assert_eq!(
+            title(&twice, 3),
+            "1 file written, committed 4.00 s later (100 B)"
+        );
         // no commit, one that failed, another table's, a checkpoint: none took them
         let mut failed = put(2, 4_000, commit);
         failed.status = Some(412);
@@ -3972,6 +4005,17 @@ mod tests {
         assert!(t.starts_with("2 files written, committed"), "{t}");
         let t = said(&[base(1, 0, a), log(2, 10, b), done(3, 5000, a)]);
         assert!(t.ends_with("which files it names is not recorded"), "{t}");
+        // an older Hudi names a log file by its base's instant, done before it
+        let t = said(&[log(1, 0, a), done(2, 5000, b)]);
+        assert!(t.ends_with("which files it names is not recorded"), "{t}");
+        let mut rs = vec![done(9, -9000, a), log(1, 0, a), done(2, 5000, b)];
+        let late = |rs: &[Record]| {
+            let eps = episodes(rs);
+            eps.iter().find(|e| e.records.contains(&1)).unwrap().title()
+        };
+        assert!(late(&rs).ends_with("which files it names is not recorded"));
+        rs.push(done(3, 9000, a));
+        assert!(!late(&rs).contains("written, committed"), "{}", late(&rs));
         // two writes' files at once: committed once both are, and not before
         let mut two = vec![base(1, 0, a), base(2, 10, b), done(3, 5000, a)];
         let t = said(&two);
