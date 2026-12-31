@@ -413,8 +413,10 @@ pub(crate) fn premises<'a>(
             .places()
             .chain(tables.iter().map(|t| format!("{}/", t.name))))
         .collect();
-        // (one the run saw broken is said, whatever the name)
-        rests.retain(|r| r.went() || !of_table(r, &logs, &roots));
+        // (one read in pieces and seen written between them is said, whatever
+        // the name; two that made a table's own file at once are its library's)
+        let mixed = |r: &Rest| r.kind == Kind::OneVersion && r.went();
+        rests.retain(|r| mixed(r) || !of_table(r, &logs, &roots));
         // (what it wrote itself under a name of its own is no one else's to write)
         let pieces = |r: &Rest| r.kind == Kind::OneVersion && !r.went() && holds_uuid(&r.key());
         if rests.iter().any(pieces) {
@@ -827,5 +829,23 @@ mod tests {
         assert!(of(&rs));
         rs.remove(2);
         assert!(!of(&rs));
+        // two tasks that both find a partition's own file missing, and make it
+        let own = "p=1/.hoodie_partition_metadata";
+        let miss = |id| Record {
+            status: Some(404),
+            ..rec(id, "HEAD", "HeadObject", own)
+        };
+        let two = vec![
+            rec(1, "PUT", "PutObject", ".hoodie/20261112093000123.commit"),
+            miss(2),
+            Record {
+                latency_ms: 2_000.0,
+                ..rec(3, "PUT", "PutObject", own)
+            },
+            rec(4, "PUT", "PutObject", own),
+        ];
+        assert!(rests(&two, &[]).iter().any(Rest::went));
+        let said = premises(&two, rests(&two, &[]), &[], &[], start);
+        assert!(said.is_none(), "{said:?}");
     }
 }
