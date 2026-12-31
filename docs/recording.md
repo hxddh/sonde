@@ -331,6 +331,9 @@ the one that refreshes its credentials and sends the request again itself (boto3
   recorded); written again (the same bytes in the same folder under other names before the commit); or no commit in the
   run. An Iceberg catalog commits outside the store: files written up to the manifest list are said to be its. Only
   the last two but the catalog's are a finding (`obs.orphans`).
+- A Hudi commit is under the table's lock while the lock's own requests say it was held. What the lock's file holds is
+  not recorded: one never seen let go (its holder ended, or two writers' requests for it crossed) counts as held until
+  it is taken again, or the run ends.
 
 **Findings** follow ([the kinds](cli.md#findings)). Notes common to nearly every step of a format are said once among
 the operations; a retry, a lost race (412) and a slow request are in the operation and the charts, not findings.

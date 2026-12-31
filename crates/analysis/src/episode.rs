@@ -1670,13 +1670,18 @@ pub(crate) fn awaits(r: &Record, tables: &Tables) -> bool {
         })
 }
 
-/// The instant a Hudi base file's name ends with: the commit it is of.
-/// (A log file's may be its base's.)
-fn instant_of(key: &str) -> Option<&str> {
+/// The instant in a Hudi data file's name, and whether it is sure to be the
+/// commit the file is of: a base file's is, a log file's may be its base's.
+fn instant_of(key: &str) -> Option<(&str, bool)> {
+    if part_of(key) != Some(Part::HudiData) {
+        return None;
+    }
     let name = file_name(key);
-    (!name.starts_with('.') && part_of(key) == Some(Part::HudiData))
-        .then(|| name.rsplit_once('_')?.1.split('.').next())
-        .flatten()
+    match name.strip_prefix('.') {
+        // (`.<file>_<instant>.log.<n>_<token>`)
+        Some(log) => Some((log.split_once(".log.")?.0.rsplit_once('_')?.1, false)),
+        None => Some((name.rsplit_once('_')?.1.split('.').next()?, true)),
+    }
 }
 
 /// Files of tables written more than [`IDLE`] before anything committed
@@ -1689,6 +1694,8 @@ struct Waiting<'a> {
     unsure: Vec<Group<'a>>,
     /// The tables whose metadata the run wrote itself.
     own: std::collections::HashSet<Table<'a>>,
+    /// The Hudi instants completed, of each table.
+    done: std::collections::HashMap<Table<'a>, std::collections::HashSet<String>>,
 }
 
 struct Group<'a> {
@@ -1738,25 +1745,32 @@ impl<'a> Waiting<'a> {
         if commit.is_error() || commit.method == "DELETE" || !names {
             return;
         }
-        let instant = match &part {
-            Some(Part::HudiInstant { instant, .. }) => Some(instant.as_str()),
-            _ => None,
+        let hudi = if let Some(Part::HudiInstant { instant, .. }) = &part {
+            (self.done.entry(table).or_default()).insert(instant.clone());
+            true
+        } else {
+            false
         };
         let mut left = self.of.remove(&table).unwrap_or_default().into_iter();
         let mut stay = Vec::new();
         while let Some(mut g) = left.next() {
-            let of: Vec<&str> = (g.rs.iter())
-                .filter_map(|r| instant_of(r.key.as_deref()?))
-                .collect();
-            if let Some(done) = instant
-                && !of.is_empty()
-            {
+            if hudi {
                 // the files' names say whose they are
-                match of.iter().all(|i| *i == done) {
-                    true => g.say("loose.committed", commit.time, out),
-                    false => stay.push(g),
+                let done = &self.done[&table];
+                let of = |r: &Record| {
+                    r.key
+                        .as_deref()
+                        .and_then(instant_of)
+                        .map(|(i, sure)| (done.contains(i), sure))
+                };
+                if g.rs.iter().any(|r| of(r) == Some((false, true))) {
+                    stay.push(g);
+                    continue;
                 }
-                continue;
+                if g.rs.iter().all(|r| of(r).is_some_and(|(there, _)| there)) {
+                    g.say("loose.committed", commit.time, out);
+                    continue;
+                }
             }
             let later = left.as_slice().iter().flat_map(|g| &g.rs).chain(step);
             if written_again(&g.rs, later) {
@@ -3934,6 +3948,37 @@ mod tests {
         let cleared = eps.iter().find(|e| e.records == [8]).unwrap();
         assert_eq!(cleared.format, Some(Format::Hudi));
         assert_eq!(cleared.title(), "1 file deleted");
+    }
+
+    #[test]
+    fn hudi_files_of_several_writes_are_committed_by_their_own() {
+        let (a, b) = ("20261112093000123", "20261112093000456");
+        let base = |id, at, i: &str| {
+            let k = format!("t/dt=1/{id}a-0_0-1-2_{i}.parquet");
+            req(id, at, "PUT", &k, 4000)
+        };
+        let log = |id, at, i: &str| {
+            let k = format!("t/dt=1/.{id}a-0_{i}.log.1_0-1-2");
+            req(id, at, "PUT", &k, 4000)
+        };
+        let done =
+            |id, at, i: &str| req(id, at, "PUT", &format!("t/.hoodie/{i}.deltacommit"), 1200);
+        let said = |rs: &[Record]| {
+            let eps = episodes(rs);
+            eps.iter().find(|e| e.records[0] == 1).unwrap().title()
+        };
+        // a base file is its commit's; a log file beside it is known to be by its own instant only
+        let t = said(&[base(1, 0, a), log(2, 10, a), done(3, 5000, a)]);
+        assert!(t.starts_with("2 files written, committed"), "{t}");
+        let t = said(&[base(1, 0, a), log(2, 10, b), done(3, 5000, a)]);
+        assert!(t.ends_with("which files it names is not recorded"), "{t}");
+        // two writes' files at once: committed once both are, and not before
+        let mut two = vec![base(1, 0, a), base(2, 10, b), done(3, 5000, a)];
+        let t = said(&two);
+        assert!(t.contains("no commit followed"), "{t}");
+        two.push(done(4, 9000, b));
+        let t = said(&two);
+        assert!(t.starts_with("2 files written, committed"), "{t}");
     }
 
     #[test]
