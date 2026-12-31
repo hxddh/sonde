@@ -3444,6 +3444,64 @@ fn the_strict_reading_names_what_is_undocumented_and_what_is_unexercised() {
     assert!(seen.errors[0].contains("mixes"), "{:?}", seen.errors);
 }
 
+/// The times in the JSON are the store's (53.0): what a request waited for its
+/// program is beside them, and in what was in flight. A failure's time is all
+/// its own, in its kind's row as in the run's.
+#[test]
+fn a_kinds_times_are_the_stores_and_a_failures_are_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let line = |id: u32, at: &str, kind: &str, query: Value, status: u16| {
+        serde_json::json!({
+            "id": id, "time": format!("2026-12-01T10:00:{at}Z"), "endpoint": "demo", "kind": kind,
+            "method": "PUT", "url": format!("http://127.0.0.1:1/b/k{id}"), "bucket": "b",
+            "key": format!("k{id}"), "query": query, "status": status, "latencyMs": 1000.0,
+            "retries": 0, "requestId": format!("R{id}"), "requestHeaders": [],
+            "responseHeaders": [], "requestBytes": 1000, "responseBytes": 0,
+            "firstByteMs": 1000.0, "sendingMs": 900.0,
+        })
+    };
+    let head = serde_json::json!({
+        "format": "sonde-run", "version": 3, "created": "2026-12-01T10:00:00Z",
+        "endpoint": "demo", "url": "http://127.0.0.1:1/", "region": "us-east-1",
+        "command": "python up.py",
+    });
+    let part = serde_json::json!([["partNumber", "1"], ["uploadId", "u"]]);
+    let rows = [
+        head,
+        line(1, "01", "UploadPart", part, 200),
+        line(2, "03", "PutObject", serde_json::json!([]), 503),
+    ];
+    let run = dir.path().join("up.sonde");
+    let text: String = rows.iter().map(|r| format!("{r}\n")).collect();
+    std::fs::write(&run, text).unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_sonde"))
+        .args(["show", "--all", "-f", "json"])
+        .arg(&run)
+        .env("SONDE_DATA_DIR", dir.path().join("data"))
+        .env("SONDE_CONFIG_DIR", dir.path().join("config"))
+        .output()
+        .unwrap();
+    let doc: Value = serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&out.stderr)));
+    holds("show", &doc);
+    let w = &doc["waiting"];
+    let is = |v: &Value, ms: f64| (v.as_f64().unwrap() - ms).abs() < 0.5;
+    let kind = |k: &str| {
+        let rows = w["byKind"].as_array().unwrap();
+        rows.iter().find(|g| g["kind"] == k).unwrap()
+    };
+    // a second each in flight; of the part's, a tenth at the store
+    assert!(is(&w["inFlightMs"], 2000.0), "{w:#}");
+    assert!(is(&w["waitingMs"], 1100.0), "{w:#}");
+    for (k, store, program) in [("UploadPart", 100.0, 900.0), ("PutObject", 1000.0, 0.0)] {
+        let g = kind(k);
+        for at in ["waitingMs", "waitedMs", "p50Ms"] {
+            assert!(is(&g[at], store), "{k} {at}: {g:#}");
+        }
+        assert!(is(&g["programMs"], program), "{k}: {g:#}");
+    }
+}
+
 /// Every schema is one the test above reads, and each says what it is of.
 #[test]
 fn every_schema_is_checked_and_documented() {

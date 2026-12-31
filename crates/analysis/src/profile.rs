@@ -1731,7 +1731,12 @@ pub fn profile_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
             let (operation, missed) = (key.0.to_string(), key.1);
             let mut lat: Vec<f64> = rs.iter().map(|r| crate::signals::took_ms(r)).collect();
             lat.sort_by(f64::total_cmp);
-            let busy = union_us(rs.iter().map(|r| at_store_us(r)).collect());
+            // (a failure's time is all its own, as in what the run waited)
+            let whose = |r: &Record| match program_share(r) > 0.0 {
+                true => at_store_us(r),
+                false => (start_us(r), end_us(r)),
+            };
+            let busy = union_us(rs.iter().map(|r| whose(r)).collect());
             let g = Group {
                 kind: operation,
                 missed,
