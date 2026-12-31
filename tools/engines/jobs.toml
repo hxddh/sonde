@@ -120,7 +120,8 @@ env = "tables"
 premises = ["oneVersion"]
 
 [daft]
-env = "tables"
+# (it takes no pyarrow past 25: a Python of its own)
+env = "daft"
 
 [ray]
 env = "ml"

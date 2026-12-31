@@ -64,4 +64,7 @@ updates:
     # (tools/engines: the engines of the nightly's `engines`; Spark's jars are run.py's, moved by hand with pyspark)
     directories: ["/.github", "/tools/accuracy", "/tools/engines/requirements"]
     schedule: { interval: monthly }
+    ignore:
+      # (Iceberg's and Hudi's newest are for Spark 4.1: neither's job runs on 4.3.0)
+      - { dependency-name: pyspark, versions: [">=4.2"] }
     groups: { python: { patterns: ["*"] } }
