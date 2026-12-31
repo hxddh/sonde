@@ -1619,33 +1619,25 @@ test("what floats is of the system's material: glass alone from macOS 26, a blur
     const now = materialOf("macos", "26.1", colorScheme);
     expect(now.fill).toBe("bg-transparent");
     expect(now.style.glassEffect).toBe("regular");
-    const tint = await open("./fixtures/material.tsx", { ...desktop, colorScheme });
-    const drawn = tint.viewStyle("id:tint")!.backgroundColor!;
-    expect(alpha(drawn) > 0.5 && alpha(drawn) <= 0.8).toBe(true);
-    expect(parseInt(drawn.slice(1, 3), 16) > 128).toBe(colorScheme === "light");
-    tint.dispose();
+    const app = await open("./fixtures/material.tsx", { ...desktop, colorScheme });
+    const tint = app.viewStyle("id:tint")!.backgroundColor!;
+    expect(alpha(tint) > 0.5 && alpha(tint) <= 0.8).toBe(true);
+    expect(parseInt(tint.slice(1, 3), 16) > 128).toBe(colorScheme === "light");
     // before it no glass is drawn: a blur, and a fill it shows through; elsewhere neither
     const before = materialOf("macos", "15.4", colorScheme);
     expect(before.style.glassEffect).toBe(undefined);
     expect(!!before.style.backdropFilter).toBe(true);
     for (const os of ["linux", "windows"]) expect(materialOf(os, "11", colorScheme)).toEqual({ fill: "bg-popover", style: {} });
 
-    // as drawn (headless is a macOS before 26): the palette, with its hairline
-    const app = await open("../App.tsx", { ...desktop, width: 960, colorScheme });
-    await openExample(app);
-    await app.waitFor("id:run-summary", { timeout: 10000 });
-    await app.keyboard.press("mod+k");
-    await app.waitFor("id:palette-dialog");
-    const palette = app.viewStyle("id:palette-dialog")!;
-    expect(alpha(palette.backgroundColor) > 0.5 && alpha(palette.backgroundColor) <= 0.8).toBe(true);
-    expect((palette.borderWidths ?? []).every((w) => w > 0)).toBe(true);
-    expect((palette.borderWidths ?? []).length).toBe(4);
-    await app.keyboard.press("escape");
-    await app.waitFor("id:palette-dialog", { state: "gone" });
-    // a side panel, tall and full of content, is solid
-    await app.press("text:manifest 3 written");
-    await app.waitFor("id:operation-detail");
-    expect(alpha(app.viewStyle("role:dialog[Operation]")?.backgroundColor)).toBe(1);
+    // as drawn (headless is a macOS before 26): the one popup surface, its hairline kept; a side panel is solid
+    const popup = app.viewStyle("id:popup")!;
+    expect(alpha(popup.backgroundColor) > 0.5 && alpha(popup.backgroundColor) <= 0.8).toBe(true);
+    expect(popup.borderWidths).toEqual([1, 1, 1, 1]);
+    expect(alpha(app.viewStyle("id:panel")!.backgroundColor)).toBe(1);
     app.dispose();
+    // elsewhere nothing is drawn behind it, and it is solid
+    const linux = await open("./fixtures/material.tsx", { ...desktop, platform: "linux", colorScheme });
+    expect(alpha(linux.viewStyle("id:popup")!.backgroundColor)).toBe(1);
+    linux.dispose();
   }
 });

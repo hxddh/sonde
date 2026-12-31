@@ -228,6 +228,8 @@ export const material = platform.os === "macos";
 /** The one treatment of every anchored popup — menus, selects, the endpoint
  * switcher, cards on hover — so they do not drift apart. */
 export const POPUP = `rounded-(--radius-card) border border-border ${FLOATING} p-1 ${SHADOW.popup}`;
+/** A side panel's: solid, as a tall panel of content is; glass is for what floats briefly over it. */
+export const PANEL_SURFACE = `border-l border-t border-border bg-background ${SHADOW.modal}`;
 /** How every popup comes and goes (a select's list, the endpoint switcher, a
  * figure's preview, a date picker): from just above its trigger, a little
  * small and clear, settling in on the spring; it leaves by fading. Give
@@ -476,8 +478,7 @@ export function SidePanel(props: { open: boolean; onClose: () => void; /** its t
         const r = props.returnFocus?.();
         if (r) setAccessibilityFocus(r);
       }}
-      popupClass={`${PANEL[props.size ?? "default"]} border-l border-t border-border bg-background ${SHADOW.modal}`}
-      // (a tall panel of content is solid: glass is for what floats briefly over it)
+      popupClass={`${PANEL[props.size ?? "default"]} ${PANEL_SURFACE}`}
       popupStyle={{ marginTop: TITLE_BAR }}
       backdropClass={SCRIM}
     >
