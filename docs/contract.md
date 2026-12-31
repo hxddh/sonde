@@ -260,6 +260,15 @@ Within a major:
   - **`max-waiting` holds the waiting for the store**: a limit set for an older version is met with more room. The same limit and a baseline
     recorded before 52.0 compare the store and the program's part with the store alone: record the baseline again.
   - A request's own record (`latencyMs`, in a recording and with `--requests`) is its whole time, as it was, `sendingMs` and `takingMs` in it.
+- **54.0**:
+  - `obs.orphans` is told only of files no commit took in while the run lasted. A file written long before its commit, or by a table format
+    sonde had no name for, was among them; a run that had the finding may have it no more.
+  - A finding can be said without advice: of what an engine or a library does inside itself, with `mend.who` `library`. It has no `fix`, and
+    no saving, alone or in a total.
+  - `premises`: of a table's own files nothing is said one by one; `oneWriter`, new, is said of the table, once, where nothing keeps two
+    writers apart.
+  - `why.publishing` is there for a run that committed to a table, with `tables`; those tables' files are no longer among its `steps`.
+  - `format` can be `Icechunk` or `DuckLake`; steps on them were of no format.
 
 A major is released when something here has to break, and not otherwise held back or saved up: what breaks is said
 above.

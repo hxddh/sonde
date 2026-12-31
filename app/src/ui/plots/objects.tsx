@@ -40,33 +40,68 @@ const layers = (n: number) => Array.from({ length: n }, (_, k) => k);
 
 // --- the order it published in ---
 
-type Does = Publishing["steps"][number]["does"] | "risk";
+type Does = Publishing["steps"][number]["does"] | "risk" | "table";
+type TableOf = NonNullable<Publishing["tables"]>[number];
 const DOES: Record<Does, { tone: string; swatch: string }> = {
   write: { tone: "store", swatch: "bg-chart-1" },
   mark: { tone: "computing", swatch: "bg-chart-2" },
   delete: { tone: "waiting", swatch: "bg-chart-4" },
   risk: { tone: "failed", swatch: "bg-status-server" },
+  table: { tone: "store", swatch: "bg-chart-1" },
+};
+/** A table's versions: its files written, their wait, the commit, and one sent with nothing to hold it. */
+const VERSION = { files: DOES.write, wait: { tone: "around", swatch: "bg-state-around" }, commit: DOES.mark, free: DOES.risk } as const;
+const tablesOf = (p: Publishing) => p.tables ?? [];
+const tableSaid = (x: TableOf) => upper(say(x.phrases, x.text));
+const versionsOf = (p: Publishing) => tablesOf(p).flatMap((x) => x.versions);
+type Toned = Mark & { tone: string };
+/** What is left of marks where others lie over them. */
+const under = (marks: Toned[], over: Mark[]): Toned[] =>
+  over.reduce((left, o) => left.flatMap((m) => (o.to <= m.from || o.from >= m.to ? [m] : [{ ...m, to: o.from }, { ...m, from: o.to }].filter((x) => x.to > x.from))), marks);
+/** A table's versions as pieces of its row: each commit wide enough to be seen, its files before it, and their wait in what is left. */
+export const versionMarks = (versions: TableOf["versions"], most: number): Toned[] => {
+  const all = versions.map((v) => ({ v, sent: seen({ from: v.sentMs, to: v.toMs }, most) }));
+  const commits = all.map(({ v, sent }) => ({ ...sent, tone: v.held ? VERSION.commit.tone : VERSION.free.tone }));
+  const wrote = all.filter(({ v }) => v.files > 0);
+  const files = under(wrote.map(({ v, sent }) => {
+    const from = Math.max(0, Math.min(v.fromMs, sent.from - most * SEEN));
+    return { from, to: Math.max(v.wroteMs, from + most * SEEN), tone: VERSION.files.tone };
+  }), commits);
+  const waits = under(wrote.filter(({ v }) => v.sentMs > v.wroteMs).map(({ v }) => ({ from: v.wroteMs, to: v.sentMs, tone: VERSION.wait.tone })), [...commits, ...files]);
+  return [...commits, ...files, ...waits];
 };
 
-export const hasPublishing = (w: Why | null | undefined) => (w?.publishing?.steps.length ?? 0) > 0;
+export const hasPublishing = (w: Why | null | undefined) => (w?.publishing?.steps.length ?? 0) + (w?.publishing?.tables?.length ?? 0) > 0;
 export const publishingSaid = (p: Publishing) => upper(say(p.phrases, p.text));
-export const publishingLegend = (p: Publishing): LegendItem[] =>
-  (["write", "mark", "delete", "risk"] as const).filter((d) => (d === "risk" ? p.gaps.length > 0 : p.steps.some((s) => s.does === d))).map((d) => ({ label: t(`publish.${d}`), swatch: DOES[d].swatch }));
+export const publishingLegend = (p: Publishing): LegendItem[] => {
+  const v = versionsOf(p);
+  return [
+    ...(["write", "mark", "delete", "risk"] as const).filter((d) => (d === "risk" ? p.gaps.length > 0 : p.steps.some((s) => s.does === d) || (d === "write" && v.some((x) => x.files > 0)))).map((d) => ({ label: t(`publish.${d}`), swatch: DOES[d].swatch })),
+    ...(["wait", "commit", "free"] as const).filter((k) => v.some((x) => (k === "wait" ? x.files > 0 : x.held === (k === "commit")))).map((k) => ({ label: t(`publish.${k}`), swatch: VERSION[k].swatch })),
+  ];
+};
+/** What a table's row says: whether several writers are safe, its versions, and the longest its files waited. */
+const tableLines = (x: TableOf): string[] => [
+  tableSaid(x),
+  [t("publish.commits", { n: x.commits }), ...(x.waitedMs === undefined ? [] : [t("publish.waited", { time: duration(x.waitedMs) })])].join(" · "),
+  ...(x.free > 0 && x.free < x.commits ? [t("publish.freeOf", { n: x.free })] : []),
+];
 const riskSaid = (g: Publishing["gaps"][number]) => t(`publish.risk.${g.as}`, { n: g.objects, time: duration(g.toMs - g.fromMs) });
 
-/** What the run wrote, marked and deleted, a row each over the run's time; under them the stretches in which a crash
- * leaves what it should not. A row pressed chooses the line that sent it. */
+/** What the run wrote, marked and deleted, a row each over the run's time, and each table's versions in one; under them
+ * the stretches in which a crash leaves what it should not. A row pressed chooses the line that sent it. */
 export function PublishOrder(props: { why: Why; picked: Picked | null; onPick: (p: Picked | null) => void }) {
   const p = () => props.why.publishing!;
-  type Row = { does: Does; name: string; place?: string; requests: number; marks: Mark[]; lines: string[] };
-  const most = computed(() => Math.max(1e-9, ...p().steps.flatMap((s) => s.spans.map((x) => x.toMs)), ...p().gaps.map((g) => g.toMs)));
+  type Row = { does: Does; name: string; place?: string; requests: number; marks: (Mark & { tone?: string })[]; lines: string[] };
+  const most = computed(() => Math.max(1e-9, ...p().steps.flatMap((s) => s.spans.map((x) => x.toMs)), ...versionsOf(p()).map((v) => v.toMs), ...p().gaps.map((g) => g.toMs)));
   const rows = computed((): Row[] => [
+    ...tablesOf(p()).map((x) => ({ does: "table" as const, name: x.name, requests: 0, marks: versionMarks(x.versions, most()), lines: tableLines(x) })),
     ...p().steps.map((s) => ({ does: s.does, name: s.on, place: s.place, requests: s.requests, marks: s.spans.map((x) => seen({ from: x.fromMs, to: x.toMs }, most())), lines: [`${t(`publish.${s.does}`)} · ${t("runs.requestsN", { n: s.requests })}`, `+${duration(s.spans[0].fromMs)} – +${duration(s.spans[s.spans.length - 1].toMs)}`, ...(s.place ? [s.place] : [])] })),
     ...(p().gaps.length ? [{ does: "risk" as const, name: t("publish.atRisk"), requests: 0, marks: p().gaps.map((g) => seen({ from: g.fromMs, to: g.toMs }, most())), lines: [...p().gaps.slice(0, 3).map(riskSaid), ...(p().gaps.length > 3 ? ["…"] : [])] }] : []),
   ]);
-  const lit = (r: Row) => !props.picked || r.does === "risk" || (r.place !== undefined && picksPlace(props.picked, r.place, props.why));
+  const lit = (r: Row) => !props.picked || r.does === "risk" || r.does === "table" || (r.place !== undefined && picksPlace(props.picked, r.place, props.why));
   const tone = (r: Row) => (lit(r) ? DOES[r.does].tone : "around");
-  const laid = computed(() => rows().map((r) => pieces(r.marks.map((m) => ({ ...m, tone: tone(r) })), "track", 0, most())));
+  const laid = computed(() => rows().map((r) => pieces(r.marks.map((m) => ({ ...m, tone: m.tone ?? tone(r) })), "track", 0, most())));
   const deepest = () => Math.max(0, ...laid().map((x) => x.length));
   const hovered = signal<number | null>(null);
   const tip = () => {
@@ -82,6 +117,7 @@ export function PublishOrder(props: { why: Why; picked: Picked | null; onPick: (
           columns={[t("publish.what"), t("publish.on"), t("column.requests"), t("publish.from"), t("publish.to")]}
           end={[2, 3, 4]}
           rows={[
+            ...tablesOf(p()).map((x) => [t("publish.commits", { n: x.commits }), tableSaid(x), count(x.commits), duration(x.versions[0].fromMs), duration(x.versions[x.versions.length - 1].toMs)]),
             ...p().steps.map((s) => [t(`publish.${s.does}`), s.on, count(s.requests), duration(s.spans[0].fromMs), duration(s.spans[s.spans.length - 1].toMs)]),
             ...p().gaps.map((g) => [t("publish.risk"), riskSaid(g), "", duration(g.fromMs), duration(g.toMs)]),
           ]}

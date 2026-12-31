@@ -221,8 +221,8 @@ pub(crate) fn table_step<'a>(
         .filter_map(|id| by_id.get(id))
         .find_map(table_of)?;
     let kind = match e.title_key() {
-        "delta.commit" | "lance.commit" | "iceberg.metadata" | "iceberg.metadata.v"
-        | "hudi.instant" | "paimon.snapshot" => "commits",
+        "delta.commit" | "lance.commit" | "icechunk.commit" | "iceberg.metadata"
+        | "iceberg.metadata.v" | "hudi.instant" | "paimon.snapshot" => "commits",
         "read.table" | "lance.read" | "lance.read.v" => "reads",
         "slate.wal" => "walFlushes",
         "slate.sst" => "sstFlushes",
@@ -232,34 +232,13 @@ pub(crate) fn table_step<'a>(
     Some((kind, table))
 }
 
-/// The table a format's request is of: `demo` and `orders`.
+/// The table a format's request is of: `demo` and `orders`. (Hudi's own
+/// metadata table is part of its table.)
 fn table_of(r: &Record) -> Option<(&str, &str)> {
-    let path = r
-        .key
-        .as_deref()
-        .or_else(|| crate::episode::query(r, "prefix"))?;
-    let bucket = r.bucket.as_deref()?;
-    if let Some(at) = path.find(".lance/") {
-        return Some((bucket, &path[..at + 6]));
-    }
-    const LOGS: [&str; 6] = [
-        "/_delta_log/",
-        "/metadata/",
-        "/_versions/",
-        "/_transactions/",
-        "/.hoodie/",
-        "/snapshot/",
-    ];
-    let at = LOGS
-        .iter()
-        .filter_map(|d| {
-            path.find(d).or_else(|| {
-                path.strip_suffix(&d[1..d.len() - 1])
-                    .map(|r| r.len().saturating_sub(1))
-            })
-        })
-        .min()?;
-    Some((bucket, &path[..at]))
+    let (_, root) = crate::episode::log_of(r)?;
+    let root = root.trim_end_matches('/');
+    let root = (root.strip_suffix(".hoodie/metadata")).map_or(root, |t| t.trim_end_matches('/'));
+    Some((r.bucket.as_deref()?, root))
 }
 
 /// The run's operations by what they are, the most requests first; and of
@@ -468,7 +447,7 @@ pub(crate) fn of_metadata(r: &Record) -> bool {
         None => true,
         Some(k) => part_of(k).is_some_and(|p| {
             use sonde_proxy::part::Part::*;
-            !p.is_data() && !matches!(p, SlateSst | LanceData | LanceIndex | LanceDeletion)
+            !p.is_content() && !matches!(p, SlateSst)
         }),
     }
 }
@@ -1259,18 +1238,22 @@ pub(crate) fn why(
         aftermath = crate::aftermath::aftermath(records, header.program_exit);
     }
     let (whole, paths, went, own, lines, timeline) = laid;
+    let formats = episodes.iter().any(|e| e.format.is_some());
     let wall_ms = (to - from) as f64 / 1000.0;
     crate::at_once::parts! { records.len();
         rests [6] = crate::premises::rests(records, &batches);
         folders [13] = crate::came::came(records, &batches);
         lineage [14] = crate::lineage::lineage(records, &batches, start);
         taken = crate::taken::taken(records, &batches);
-        publishing [6] = crate::publish::publishing(records, start);
+        publishing [6] = crate::publish::publishing(records, start, formats);
         history [6] = crate::history::history(records, start);
         retries = crate::retried::retried(records, &kinds, &kind_at, prices, wall_ms);
         critical [8] = crate::critical::critical(records, &kinds, &kind_at, (from, start, to));
     }
-    let premises = crate::premises::premises(records, rests, &folders, start);
+    let tables: Vec<_> = (publishing.iter())
+        .flat_map(|p| p.tables.iter().chain(&p.undrawn))
+        .collect();
+    let premises = crate::premises::premises(records, rests, &folders, &tables, start);
     let came = crate::came::told(records, folders, start);
     Why {
         kinds,

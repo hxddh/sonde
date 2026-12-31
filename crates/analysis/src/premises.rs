@@ -11,11 +11,13 @@ use reqlog::{Deleted, Record};
 use serde::Serialize;
 
 use crate::came::{Fate, Folder};
-use crate::episode::{header, query};
+use crate::episode::{Tables, header, query};
 use crate::phrase::{Phrase, p, plural};
 use crate::profile::{end_us, stable, start_us};
 use crate::publish::writes_object;
+use crate::tables::{Guard, Table};
 use sonde_proxy::fault::{Condition, condition_of};
+use sonde_proxy::part::Format;
 
 /// The premises said, and the windows drawn.
 const SAID: usize = 12;
@@ -26,6 +28,8 @@ const WINDOWS: usize = 60;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Kind {
+    /// No one else commits to the table meanwhile (54.0).
+    OneWriter,
     /// An object read in pieces was the same one for each of them.
     OneVersion,
     /// What another wrote under a key says all that this write would have.
@@ -123,6 +127,10 @@ pub(crate) struct Rest<'a> {
 impl Rest<'_> {
     fn key(&self) -> String {
         self.of.clone().unwrap_or_else(|| name(self.act))
+    }
+    /// Whether the run saw it not hold, and nothing it sent kept it.
+    fn went(&self) -> bool {
+        self.broken && !self.held
     }
 }
 
@@ -356,15 +364,73 @@ pub(crate) fn rests<'a>(records: &'a [Record], batches: &[(usize, Vec<Deleted>)]
     rests
 }
 
+/// Whether a name holds a UUID, with its dashes or without: 32 hex digits.
+fn holds_uuid(s: &str) -> bool {
+    let mut digits = 0;
+    s.bytes().any(|b| {
+        digits = match b {
+            b if b.is_ascii_hexdigit() => digits + 1,
+            b'-' => digits,
+            _ => 0,
+        };
+        digits >= 32
+    })
+}
+
+/// Whether a rest is on a file of a table's own, or on one of a name no one
+/// else would make beside them: how a format's library writes, and whether
+/// its commits are safe is said of the table ([`crate::tables`]).
+fn of_table(r: &Rest, logs: &Tables, roots: &[String]) -> bool {
+    if r.kind == Kind::InOrder {
+        return crate::episode::log_of(r.act).is_some();
+    }
+    let path = r.key();
+    let key = path.split_once('/').map_or("", |(_, k)| k);
+    if r.of.is_none() && logs.table_of(r.act).is_some() {
+        return true;
+    }
+    let Some(rest) = roots.iter().find_map(|t| path.strip_prefix(t.as_str())) else {
+        return false;
+    };
+    // (a temporary name, a folder's marker, a file of the log's folder)
+    let own = |s: &str| s.starts_with(['.', '_']);
+    rest.split('/').any(own) || key.ends_with('/') || holds_uuid(rest)
+}
+
 /// None where the run rests on nothing it does not make sure of itself.
 /// `start` in µs: the first request's.
 pub(crate) fn premises<'a>(
     records: &'a [Record],
     mut rests: Vec<Rest<'a>>,
     came: &[Folder],
+    tables: &[&Table],
     start: i64,
 ) -> Option<Premises> {
-    for f in came.iter().filter(|f| f.unlooked > 0) {
+    let mut roots: Vec<String> = Vec::new();
+    if !rests.is_empty() || !came.is_empty() {
+        let logs = Tables::of(&records.iter().collect::<Vec<_>>());
+        roots = (logs
+            .places()
+            .chain(tables.iter().map(|t| format!("{}/", t.name))))
+        .collect();
+        // (one read in pieces and seen written between them is said, whatever
+        // the name; two that made a table's own file at once are its library's)
+        let mixed = |r: &Rest| r.kind == Kind::OneVersion && r.went();
+        rests.retain(|r| mixed(r) || !of_table(r, &logs, &roots));
+        // (what it wrote itself under a name of its own is no one else's to write)
+        let pieces = |r: &Rest| r.kind == Kind::OneVersion && !r.went() && holds_uuid(&r.key());
+        if rests.iter().any(pieces) {
+            let made: HashSet<(Option<&str>, Option<&str>)> = (records.iter())
+                .filter(|r| writes_object(r))
+                .map(|r| (r.bucket.as_deref(), r.key.as_deref()))
+                .collect();
+            rests.retain(|r| {
+                !pieces(r) || !made.contains(&(r.act.bucket.as_deref(), r.act.key.as_deref()))
+            });
+        }
+    }
+    let theirs = |f: &Folder| roots.iter().any(|t| f.name.starts_with(t.as_str()));
+    for f in came.iter().filter(|f| f.unlooked > 0 && !theirs(f)) {
         for _ in f.objects.iter().filter(|o| o.fate == Fate::Unlooked) {
             rests.push(Rest {
                 kind: Kind::NothingAfter,
@@ -392,12 +458,7 @@ pub(crate) fn premises<'a>(
         .filter_map(|r| Some((r, r.look?, span(r)?)))
         .collect();
     picked.sort_by_key(|(r, _, (from, to))| {
-        (
-            !(r.broken && !r.held),
-            r.held,
-            std::cmp::Reverse(to - from),
-            r.act.id,
-        )
+        (!r.went(), r.held, std::cmp::Reverse(to - from), r.act.id)
     });
     let more_windows = picked.len().saturating_sub(WINDOWS);
     picked.truncate(WINDOWS);
@@ -407,7 +468,7 @@ pub(crate) fn premises<'a>(
             kind: r.kind,
             from_ms: ms(from),
             to_ms: ms(to),
-            broken: r.broken && !r.held,
+            broken: r.went(),
             held: r.held,
             look: l.id,
             act: r.act.id,
@@ -424,12 +485,13 @@ pub(crate) fn premises<'a>(
         };
         groups.entry(shape).or_default().push(r);
     }
-    if groups.is_empty() && windows.is_empty() {
-        return None;
-    }
     let mut premises: Vec<Premise> = (groups.into_iter())
         .map(|((kind, looked, acted, _), all)| premise(kind, looked, acted, &all, came))
         .collect();
+    premises.extend(tables.iter().filter_map(|t| one_writer(t)));
+    if premises.is_empty() && windows.is_empty() {
+        return None;
+    }
     premises.sort_by(|a, b| {
         (a.kind.cmp(&b.kind))
             .then(b.times.cmp(&a.times))
@@ -552,6 +614,54 @@ fn in_use<'a>(records: &'a [Record], batches: &[(usize, Vec<Deleted>)]) -> Vec<R
         .collect()
 }
 
+/// A table whose commits nothing in the store holds apart.
+fn one_writer(t: &Table) -> Option<Premise> {
+    if t.guard != Guard::None {
+        return None;
+    }
+    let args = [
+        ("key", t.name.clone()),
+        ("format", t.format.name().to_string()),
+        ("n", t.free.to_string()),
+        ("of", t.commits.to_string()),
+        ("s", plural(t.commits)),
+    ];
+    let (holds, breaks) = match t.format {
+        Format::Hudi => ("premise.oneWriter.lock", "premise.oneWriter.lock.breaks"),
+        _ => ("premise.oneWriter", "premise.oneWriter.breaks"),
+    };
+    let phrases = vec![
+        p(holds, &args),
+        p(breaks, &[]),
+        p(
+            match t.format {
+                Format::Delta => "premise.oneWriter.ensure.delta",
+                Format::Iceberg => "premise.oneWriter.ensure.iceberg",
+                Format::Hudi => "premise.oneWriter.ensure.hudi",
+                Format::Paimon => "premise.oneWriter.ensure.paimon",
+                Format::Lance => "premise.oneWriter.ensure.lance",
+                _ => "premise.oneWriter.ensure",
+            },
+            &[],
+        ),
+    ];
+    Some(Premise {
+        kind: Kind::OneWriter,
+        times: t.free,
+        keys: 1,
+        key: t.name.clone(),
+        looked: None,
+        acted: t.place.clone(),
+        at: t.first_free?,
+        window_ms: None,
+        text: phrases[0].en(),
+        breaks: phrases[1].en(),
+        ensure: phrases[2].en(),
+        phrases,
+        trial: None,
+    })
+}
+
 fn premise(
     kind: Kind,
     looked: Option<String>,
@@ -594,6 +704,7 @@ fn premise(
         args.push(("ls", plural(looks)));
     }
     let (holds, breaks, ensure, trial) = match kind {
+        Kind::OneWriter => unreachable!("said of a table (one_writer)"),
         Kind::OneVersion => (
             "premise.oneVersion",
             "premise.oneVersion.breaks",
@@ -658,5 +769,83 @@ fn premise(
         ensure: phrases[2].en(),
         phrases,
         trial,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two pieces of an object of a name no one else would make, and it
+    /// written before them, between them or not at all.
+    #[test]
+    fn a_name_of_its_own_is_no_promise_the_run_saw_broken() {
+        let rec = |id: u64, method: &str, kind: &str, key: &str| {
+            let mut r = Record {
+                id,
+                time: chrono::DateTime::from_timestamp(1_700_000_000 + id as i64, 0).unwrap(),
+                method: method.into(),
+                kind: kind.into(),
+                bucket: Some("b".into()),
+                key: Some(key.into()),
+                status: Some(200),
+                latency_ms: 5.0,
+                ..Default::default()
+            };
+            if method == "GET" {
+                let range = format!("bytes={}-{}", id * 10, id * 10 + 9);
+                (r.lists_mut().request_headers).push(reqlog::Header::new("Range", range));
+            }
+            r
+        };
+        let said = |key: &str, wrote: u64| {
+            let mut rs = vec![
+                rec(2, "GET", "GetObject", key),
+                rec(4, "GET", "GetObject", key),
+            ];
+            rs.push(rec(wrote, "PUT", "PutObject", key));
+            rs.sort_by_key(|r| r.id);
+            let start = start_us(&rs[0]);
+            let of = premises(&rs, rests(&rs, &[]), &[], &[], start)?;
+            Some((of.premises[0].kind, of.windows[0].broken))
+        };
+        let own = "in/45b57830-3fc9-4b50-8e13-7f26a844d400.parquet";
+        assert_eq!(said(own, 1), None);
+        assert_eq!(said(own, 3), Some((Kind::OneVersion, true)));
+        assert_eq!(said("in/a.parquet", 1), Some((Kind::OneVersion, false)));
+        // in a table's folder too
+        let table = "_delta_log/00000000000000000001.json";
+        let part = "part-00000-45b57830-3fc9-4b50-8e13-7f26a844d400.parquet";
+        let mut rs = vec![rec(1, "PUT", "PutObject", table)];
+        for (id, method, kind) in [
+            (2, "GET", "GetObject"),
+            (3, "PUT", "PutObject"),
+            (4, "GET", "GetObject"),
+        ] {
+            rs.push(rec(id, method, kind, part));
+        }
+        let start = start_us(&rs[0]);
+        let of = |rs: &[Record]| premises(rs, rests(rs, &[]), &[], &[], start).is_some();
+        assert!(of(&rs));
+        rs.remove(2);
+        assert!(!of(&rs));
+        // two tasks that both find a partition's own file missing, and make it
+        let own = "p=1/.hoodie_partition_metadata";
+        let miss = |id| Record {
+            status: Some(404),
+            ..rec(id, "HEAD", "HeadObject", own)
+        };
+        let two = vec![
+            rec(1, "PUT", "PutObject", ".hoodie/20261112093000123.commit"),
+            miss(2),
+            Record {
+                latency_ms: 2_000.0,
+                ..rec(3, "PUT", "PutObject", own)
+            },
+            rec(4, "PUT", "PutObject", own),
+        ];
+        assert!(rests(&two, &[]).iter().any(Rest::went));
+        let said = premises(&two, rests(&two, &[]), &[], &[], start);
+        assert!(said.is_none(), "{said:?}");
     }
 }

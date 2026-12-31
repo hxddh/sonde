@@ -526,6 +526,10 @@ const ownSdk = (o: Observation | undefined, v: Pick<RunView, "sdk">) => sdkOfAge
 /** Whether a fault happened in this run, or what it needs to. None of what costs time or money. */
 export const seenSaid = (o: Observation): string | null => (o.seen === "happened" ? t("seen.happened") : o.needs ? t("seen.could", { needs: say([o.needs], "") }) : null);
 
+/** Who can make a finding's change, where it is not the program's code. */
+export const mendSaid = (o: Observation): string | null =>
+  o.mend?.who === "library" ? t("mend.library", { of: o.mend.of ?? "" }) : o.mend?.who === "setting" ? (o.mend.of ? t("mend.setting", { of: o.mend.of }) : t("mend.bucket")) : null;
+
 /** A diagnosis in the inspector: what was found and what it saves, why, the lines of code that sent it, and the
  * fix for the program's own SDK (the others behind a small menu), its acts at the end — Apply, where the app can
  * (the demo's job), the one primary. */
@@ -580,6 +584,8 @@ export function FixDetail(props: { view: RunView; diagnosis: Diagnosis; state?: 
       <If when={saving() && replayedText(props.view, props.diagnosis.simulated)}>{(r) => <Text testID="fix-replayed" class={`tabular-nums ${TEXT.note}`}>{r()}</Text>}</If>
       <Each of={alsoOf(props.view, props.diagnosis)}>{(x) => <Text class={TEXT.note}>{x()}</Text>}</Each>
       <If when={observationWhy(o())}>{(why) => <Text testID="fix-why" class="text-small leading-snug text-muted-foreground">{why()}</Text>}</If>
+      {/* who can change it, when it is not the program's code */}
+      <If when={mendSaid(o())}>{(s) => <Text testID="fix-mend" class="text-small leading-snug text-foreground">{s()}</Text>}</If>
       {/* the engine's setting, the one edit to make: before the code */}
       <If when={shown()?.setting}>{(s) => <SettingPanel s={s()} onOpenCode={props.onOpenCode} />}</If>
       {/* where in the program, when it said: the place to change */}
@@ -669,6 +675,7 @@ function MemberFix(props: { view: RunView; o: Observation; onOpenCode?: (place: 
   return (
     <View testID="fix-member" class="gap-2">
       <Text class="text-small text-foreground">{observationText(props.o)}</Text>
+      <If when={mendSaid(props.o)}>{(s) => <Text class={TEXT.note}>{s()}</Text>}</If>
       <Each of={props.o.callers ?? []} key={(c) => c.place}>
         {(c) => (
           <ListRow label={props.onOpenCode ? t("fix.openCode", { place: c().place }) : c().place} disabled={!props.onOpenCode} onPress={() => props.onOpenCode?.(c().place)} trailing={<Text class={`tabular-nums ${TEXT.meta}`}>{t("run.bandRequests", { n: c().requests })}</Text>}>

@@ -70,7 +70,8 @@ Production that runs elsewhere (Kubernetes, serverless) is read from its logs: [
 
 The first run makes an authority, issues one certificate (`localhost`, `*.localhost`, `127.0.0.1`, `::1`) and
 discards the authority's key. The certificate's key is `tls/key.pem` (0600); both renew after about two years,
-by one sonde at a time (`tls/make.lock`). A bundle is never rewritten: runs at once with bundles of their own each keep theirs; one no run used for a week goes. HTTP/1.1 only.
+by one sonde at a time (`tls/make.lock`). A client that gives object_store options of its own does not read
+`AWS_ALLOW_HTTP`, and fails on a plain address with `HTTP error: builder error` (LitData): `--tls` records it. A bundle is never rewritten: runs at once with bundles of their own each keep theirs; one no run used for a week goes. HTTP/1.1 only.
 
 ### Spark, Flink, Trino and Hadoop s3a
 
@@ -315,21 +316,33 @@ the one that refreshes its credentials and sends the request again itself (boto3
 | SlateDB | a manifest, WAL, SST or compaction-state file |
 | Iceberg | `*.metadata.json` |
 | Delta | `_delta_log/<n>.json` |
-| Lance | `_versions/<n>.manifest` |
+| Lance | `_versions/<n>.manifest`; a branch's under `tree/<name>/`; a tag or a branch made (`_refs/`); `.blob` files counted |
 | Hudi | a completed instant (`.hoodie/<instant>.commit`, `.deltacommit`, `.replacecommit`, …, or 1.x `.hoodie/timeline/`); `.requested`, `.inflight`, `.hoodie/.temp/` fold in; base and log files counted |
 | Paimon | `snapshot/snapshot-<n>`, `LATEST`/`EARLIEST`, `schema/schema-<n>`; manifests and `bucket-<n>/` files fold in |
+| Icechunk | `repo` (version 1: `refs/<name>/ref.json`), with the chunks counted |
+| DuckLake | none in the store: its commits are in a database, and its files (`ducklake-<uuid>.parquet`) are said to be |
 
 - A format's other requests fold into the next commit point of their own table (its bucket, root and format: two
   tables written at once are each their own steps); a completed multipart upload is one write.
 - A Parquet file is a table's when the run touched that table's log: its folder's name (`data/`) says nothing.
 - Lookups across numbered files (SlateDB's newest WAL) are their own step.
-- Files with no commit within 2 s are reported as written without one.
+- Files with no commit within 2 s are their own step, followed to the table's next commit: committed (their names say
+  the commit, as Hudi's do, or the run read them after it); not known (a commit came, and which files it names is not
+  recorded); written again (the same bytes in the same folder under other names before the commit); or no commit in the
+  run. An Iceberg catalog commits outside the store: files written up to the manifest list are said to be its. Only
+  the last two but the catalog's are a finding (`obs.orphans`).
+- A Hudi commit is under the table's lock while the lock's own requests say it was held. What the lock's file holds is
+  not recorded: one never seen let go (its holder ended, or two writers' requests for it crossed) counts as held until
+  it is taken again, or the run ends.
 
 **Findings** follow ([the kinds](cli.md#findings)). Notes common to nearly every step of a format are said once among
 the operations; a retry, a lost race (412) and a slow request are in the operation and the charts, not findings.
 
 Fixtures (`crates/analysis/tests/fixtures`): SlateDB 0.18 (172 requests → 34 operations), pyiceberg 0.9.1 (116 → 6),
-delta-rs 1.6 (49 → 5), boto3, the Java SDK.
+delta-rs 1.6 (49 → 5), boto3, the Java SDK; and in `engines`, a job of each engine as it is today (delta-rs, DuckDB,
+Iceberg by pyiceberg and by Spark (v3), Hudi, Paimon, Lance, LanceDB, SlateDB, Icechunk, DuckLake, Zarr, Polars, Daft,
+Ray, LitData), held to what is true of it on every change, and recorded anew each night
+([tools/engines](../tools/engines/jobs.toml)).
 
 ## Replay on another endpoint
 

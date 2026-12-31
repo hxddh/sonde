@@ -618,6 +618,9 @@
         "needs": {
           "type": "string",
           "description": "Of one that `could` (50.0): what has to happen for it. Display text."
+        },
+        "mend": {
+          "$ref": "#/$defs/mend"
         }
       },
       "required": [
@@ -1382,7 +1385,7 @@
             "string",
             "null"
           ],
-          "description": "The storage format a step is of, recognised from its keys (a step's requests are read as the format's commits, manifests and data files; recognised, not decoded): `SlateDB`, `Iceberg`, `Delta`, `Lance`, `Hudi` or `Paimon`; null for a request of none. (36.0: said `iceberg`, `delta`, as no output writes them.)",
+          "description": "The storage format a step is of, recognised from its keys (a step's requests are read as the format's commits, manifests and data files; recognised, not decoded): `SlateDB`, `Iceberg`, `Delta`, `Lance`, `Hudi`, `Paimon`, `Icechunk` or `DuckLake` (54.0: the last two); null for a request of none. (36.0: said `iceberg`, `delta`, as no output writes them.)",
           "enum": [
             "SlateDB",
             "Iceberg",
@@ -1390,6 +1393,8 @@
             "Lance",
             "Hudi",
             "Paimon",
+            "Icechunk",
+            "DuckLake",
             null
           ]
         },
@@ -2406,6 +2411,9 @@
               "fix": {
                 "$ref": "#/$defs/fix",
                 "description": "Its own change, for the SDK that sent its requests (an engine's: its `setting`). Absent when none is known."
+              },
+              "mend": {
+                "$ref": "#/$defs/mend"
               }
             },
             "required": [
@@ -4753,7 +4761,7 @@
     },
     "publishing": {
       "type": "object",
-      "description": "The order the run published in (46.2): what it wrote, the markers and pointers (`_SUCCESS`, `latest.json`) and what it deleted, over its time, and the stretches in which a crash leaves what it should not. Absent of a run that put no marker beside its data and deleted nothing before its replacement, and of one with no times.",
+      "description": "The order the run published in (46.2): what it wrote, the markers and pointers (`_SUCCESS`, `latest.json`) and what it deleted, over its time, and the stretches in which a crash leaves what it should not. With each table it committed to (54.0), whose files are in `tables` and not in `steps`. Absent of a run that committed to no table, put no marker beside its data and deleted nothing before its replacement, and of one with no times.",
       "properties": {
         "steps": {
           "type": "array",
@@ -4845,6 +4853,116 @@
               "objects"
             ]
           }
+        },
+        "tables": {
+          "type": "array",
+          "description": "The tables it committed to, the most commits first; 6 at most. Absent when none (54.0).",
+          "items": {
+            "type": "object",
+            "properties": {
+              "format": {
+                "type": "string",
+                "description": "As an operation's `format`."
+              },
+              "name": {
+                "type": "string",
+                "description": "`bucket/folder`."
+              },
+              "guard": {
+                "type": "string",
+                "enum": [
+                  "condition",
+                  "lock",
+                  "catalog",
+                  "none"
+                ],
+                "description": "What keeps two writers' commits from replacing one another: a `condition` on each (`If-None-Match`, `If-Match`), a `lock` in the table's folder, the `catalog` that takes them, or `none`: some or all went with nothing, so one writer at a time is safe (the premise `oneWriter`)."
+              },
+              "commits": {
+                "type": "integer"
+              },
+              "free": {
+                "type": "integer",
+                "description": "Those sent with nothing to hold them."
+              },
+              "waitedMs": {
+                "type": "number",
+                "description": "The longest its files waited for their commit, from the last one's answer. Absent when no commit brought files."
+              },
+              "versions": {
+                "type": "array",
+                "description": "In the order they were sent, neighbours put together, 24 at most.",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "version": {
+                      "type": "string",
+                      "description": "As the table's log names it. Absent where it names none."
+                    },
+                    "n": {
+                      "type": "integer",
+                      "description": "How many commits it stands for."
+                    },
+                    "at": {
+                      "type": "integer",
+                      "description": "The commit's request, by id (the last of several)."
+                    },
+                    "files": {
+                      "type": "integer",
+                      "description": "The files written for it."
+                    },
+                    "fromMs": {
+                      "type": "number",
+                      "description": "Its first file begun, in ms from the run's first request; the commit's own start when it brought none."
+                    },
+                    "wroteMs": {
+                      "type": "number",
+                      "description": "Its last file there."
+                    },
+                    "sentMs": {
+                      "type": "number",
+                      "description": "The commit sent."
+                    },
+                    "toMs": {
+                      "type": "number",
+                      "description": "The commit answered."
+                    },
+                    "held": {
+                      "type": "boolean",
+                      "description": "Whether a condition, a lock or the catalog held it."
+                    }
+                  },
+                  "required": [
+                    "n",
+                    "at",
+                    "files",
+                    "fromMs",
+                    "wroteMs",
+                    "sentMs",
+                    "toMs",
+                    "held"
+                  ]
+                }
+              },
+              "text": {
+                "type": "string",
+                "description": "Whether several writers are safe, in a sentence. Display text, not stable."
+              }
+            },
+            "required": [
+              "format",
+              "name",
+              "guard",
+              "commits",
+              "free",
+              "versions",
+              "text"
+            ]
+          }
+        },
+        "moreTables": {
+          "type": "integer",
+          "description": "The tables past those. Absent when none."
         },
         "basis": {
           "type": "string",
@@ -5299,6 +5417,7 @@
               "kind": {
                 "type": "string",
                 "enum": [
+                  "oneWriter",
                   "oneVersion",
                   "takenAsDone",
                   "inOrder",
@@ -5308,7 +5427,7 @@
                   "noOnesInUse",
                   "sameDeleted"
                 ],
-                "description": "`oneVersion`: an object read in pieces was the same one for each; `takenAsDone`: what another wrote (412) holds what this write would have; `inOrder`: each new key sorts after the last one seen (`StartAfter`); `alone`: no one wrote the key between its read and the write back; `stillMissing`: no one made it between the look that found nothing and the write; `nothingAfter`: what came after the last listing is another run's to read; `noOnesInUse`: what was deleted within the hour it was stored in is no one's; `sameDeleted`: the object deleted was the one read. In this order."
+                "description": "`oneWriter`: no one else commits to the table meanwhile (its commits go with no condition, or no lock is taken; `key` is the table; 54.0); `oneVersion`: an object read in pieces was the same one for each; `takenAsDone`: what another wrote (412) holds what this write would have; `inOrder`: each new key sorts after the last one seen (`StartAfter`); `alone`: no one wrote the key between its read and the write back; `stillMissing`: no one made it between the look that found nothing and the write; `nothingAfter`: what came after the last listing is another run's to read; `noOnesInUse`: what was deleted within the hour it was stored in is no one's; `sameDeleted`: the object deleted was the one read. In this order."
               },
               "times": {
                 "type": "integer",
@@ -6052,6 +6171,28 @@
         "still",
         "unknown",
         "claims"
+      ]
+    },
+    "mend": {
+      "type": "object",
+      "description": "Who can make the finding's change (54.0). Absent where it is not told.",
+      "properties": {
+        "who": {
+          "type": "string",
+          "enum": [
+            "code",
+            "setting",
+            "library"
+          ],
+          "description": "`code`: the program's own; `setting`: of the table or engine `of`, else of the bucket; `library`: the requests are `of`'s own, and no change to the code or a setting is known to leave them out: said without advice, and it saves nothing."
+        },
+        "of": {
+          "type": "string",
+          "description": "The engine or table format."
+        }
+      },
+      "required": [
+        "who"
       ]
     }
   }

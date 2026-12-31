@@ -59,6 +59,9 @@ pub(super) fn finding_lines(
             color,
         ));
     }
+    if let Some(who) = mend_text(o) {
+        out.push(paint(&format!("    {who}"), "2", color));
+    }
     let sdk = o.sdk.as_deref().or(sdk);
     if let Some(fix) = sonde_analysis::fixes::for_sdk(&o.fixes, sdk) {
         // the engine's setting first: the one edit to make
@@ -83,6 +86,24 @@ pub(super) fn finding_lines(
     out
 }
 
+/// Who can make a finding's change, where it is not the program's code (said
+/// by its line, and by the fix).
+fn mend_text(o: &Observation) -> Option<String> {
+    let m = o.mend.as_ref()?;
+    let of = m.of.as_deref();
+    match m.who {
+        "setting" => Some(match of {
+            Some(of) => format!("a setting of {of} changes it, not your code"),
+            None => "a setting of the bucket changes it, not your code".into(),
+        }),
+        "library" => Some(format!(
+            "{} sends these itself: no change to your code or its settings is known to leave them out",
+            of.unwrap_or("the library")
+        )),
+        _ => None,
+    }
+}
+
 /// `!` for a warning, `·` for the rest (and for one the project keeps on
 /// purpose).
 fn mark(o: &Observation, color: bool) -> String {
@@ -104,11 +125,26 @@ fn marked(warn: bool, color: bool) -> String {
 /// (each in full with `all`).
 pub(super) fn diagnosis_lines(a: &Analysis, all: bool, color: bool) -> Vec<String> {
     let mut out = Vec::new();
-    for (n, d) in a.diagnoses.iter().enumerate() {
+    // what an engine does inside itself, and no one here can change: a line
+    // for all of them, each with `all`
+    let mut inside: Vec<(&str, usize)> = Vec::new();
+    for d in &a.diagnoses {
         let Some(head) = d.findings.first().and_then(|&i| a.observations.get(i)) else {
             continue;
         };
-        if n == 0 || all {
+        let theirs = |i: &usize| {
+            (a.observations.get(*i).and_then(|o| o.mend.as_ref())).filter(|m| m.who == "library")
+        };
+        if !all && d.level != "warn" && d.findings.iter().all(|i| theirs(i).is_some()) {
+            let of = theirs(&d.findings[0]).and_then(|m| m.of.as_deref());
+            let of = of.unwrap_or("a library");
+            match inside.iter_mut().find(|(o, _)| *o == of) {
+                Some(e) => e.1 += d.findings.len(),
+                None => inside.push((of, d.findings.len())),
+            }
+            continue;
+        }
+        if out.is_empty() || all {
             out.extend(diagnosis_full(a, d, head, color));
             continue;
         }
@@ -127,6 +163,19 @@ pub(super) fn diagnosis_lines(a: &Analysis, all: bool, color: bool) -> Vec<Strin
             ));
         }
         out.push(line);
+    }
+    if !inside.is_empty() {
+        let n = inside.iter().map(|e| e.1).sum::<usize>();
+        let of: Vec<&str> = inside.iter().map(|e| e.0).collect();
+        out.push(paint(
+            &format!(
+                "· {} of what {} does itself, which no change to your code or its settings is known to leave out: --all says each",
+                output::count(n, "finding"),
+                of.join(" and ")
+            ),
+            "2",
+            color,
+        ));
     }
     out
 }
@@ -257,6 +306,9 @@ fn also_lines(a: &Analysis, d: &sonde_analysis::fixes::Diagnosis) -> Vec<String>
             if !change.is_empty() {
                 line.push_str(&format!(" · fix: {change}"));
             }
+        } else if let Some(m) = o.mend.as_ref().filter(|m| m.who == "library") {
+            let of = m.of.as_deref().unwrap_or("the library");
+            line.push_str(&format!(" · {of}'s own"));
         }
     }
     also

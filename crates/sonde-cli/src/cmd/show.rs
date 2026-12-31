@@ -977,6 +977,10 @@ fn diagnosis_json(
             if let Some(fix) = fix_of(o, a) {
                 x["fix"] = serde_json::json!(fix);
             }
+            // (who can make it: the code, a setting, or no one but the library)
+            if let Some(mend) = &o.mend {
+                x["mend"] = serde_json::json!(mend);
+            }
             x
         })
         .collect();

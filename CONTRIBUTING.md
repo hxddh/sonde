@@ -39,6 +39,8 @@ python3 scripts/check-readme-images.py   # every README picture there; @vN is Ca
 cargo test --workspace --locked
 SONDE_FIXES_STRICT=1 cargo test -p sonde-analysis --test fix_code   # CI's fixes job: every fix compiled, none skipped (tools/fix-check; Java's against its SDK nightly)
 python3 scripts/gen-probe-docs.py --check   # docs/probes.md is what the catalog makes
+# engines (a job of each data engine and table format, recorded anew: CI's nightly `engines`; tools/engines/run.py)
+SONDE_ENGINES=<their recordings> cargo test -p sonde-analysis --test real_engines   # without it, those kept of them
 # ui (Linux on every change; macOS and Windows nightly and by hand)
 bash scripts/ui-tests.sh                 # the app's tests, headless, with data folders of their own (tests/shell.ts: sh, or cmd.exe on Windows)
 bash scripts/ui-tests.sh layout          # its layout tests alone: the tour's every stop, wide and least, en and zh, held to fit

@@ -669,7 +669,7 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
       text: () => publishingSaid(props.view.why!.publishing!) + (stretch() ? ` · ${t("time.ofWhole")}` : ""),
       how: () => t("publish.hint"),
       legend: () => publishingLegend(props.view.why!.publishing!),
-      rows: () => ({ columns: ["does", "on", "place", "requests", "from_ms", "to_ms"], rows: [...props.view.why!.publishing!.steps.map((s) => [s.does, s.on, s.place ?? "", s.requests, s.spans[0].fromMs, s.spans[s.spans.length - 1].toMs]), ...props.view.why!.publishing!.gaps.map((g) => [`risk:${g.as}`, "", "", g.objects, g.fromMs, g.toMs])] }),
+      rows: () => ({ columns: ["does", "on", "place", "requests", "from_ms", "to_ms"], rows: [...(props.view.why!.publishing!.tables ?? []).flatMap((x) => x.versions.map((v) => [v.held ? "commit" : "commit:free", `${x.name}@${v.version ?? ""}`, "", v.n, v.fromMs, v.toMs])), ...props.view.why!.publishing!.steps.map((s) => [s.does, s.on, s.place ?? "", s.requests, s.spans[0].fromMs, s.spans[s.spans.length - 1].toMs]), ...props.view.why!.publishing!.gaps.map((g) => [`risk:${g.as}`, "", "", g.objects, g.fromMs, g.toMs])] }),
       body: () => <PublishOrder why={props.view.why!} picked={layer()} onPick={(x) => layer.set(x)} />,
     },
     {

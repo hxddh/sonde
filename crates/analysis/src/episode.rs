@@ -28,13 +28,17 @@ pub fn listed_format(prefix: &str) -> Option<(Format, &str)> {
         return Some((p.format(), parent(trimmed).rsplit('/').next().unwrap_or("")));
     }
     let dir = trimmed.rsplit('/').next()?;
+    // (Hudi's metadata table is a folder `metadata/` as Iceberg's log is)
+    if trimmed.split('/').any(|s| s == ".hoodie") {
+        return Some((Format::Hudi, dir));
+    }
     let f = match dir {
         "manifest" | "wal" | "compacted" | "compactions" | "checkpoints" => Format::SlateDB,
         "_delta_log" => Format::Delta,
         "metadata" => Format::Iceberg,
         "_versions" | "_transactions" | "_indices" | "_deletions" => Format::Lance,
-        ".hoodie" => Format::Hudi,
         "snapshot" => Format::Paimon,
+        "tags" | "branches" if parent(trimmed).ends_with("_refs") => Format::Lance,
         _ => return None,
     };
     Some((f, dir))
@@ -45,7 +49,7 @@ pub fn listed_format(prefix: &str) -> Option<(Format, &str)> {
 /// alone says nothing: Spark, Hive, Hudi and DuckDB write `part-*.parquet`
 /// and `…/data/*.parquet` too.
 #[derive(Default)]
-struct Tables {
+pub(crate) struct Tables {
     /// (bucket, format, the table's root with its trailing slash; empty at the bucket's root)
     roots: Vec<(Option<String>, Format, String)>,
 }
@@ -68,18 +72,46 @@ fn root_before<'a>(path: &'a str, dir: &str) -> Option<&'a str> {
 fn log_root<'a>(path: &'a str, format: Format, part: Option<&Part>) -> Option<&'a str> {
     let above = |path: &'a str| &path[..path.rfind('/').map_or(0, |i| i + 1)];
     match (format, part) {
-        // any depth under .hoodie/: the timeline, markers, the metadata table
-        (Format::Hudi, _) => root_before(path, ".hoodie"),
+        // any depth under .hoodie/: the timeline, markers; its metadata table
+        // is a table of its own there, with a timeline and files
+        (Format::Hudi, _) => {
+            let root = root_before(path, ".hoodie")?;
+            let inner = root.len() + ".hoodie/metadata/".len();
+            match path[root.len()..].starts_with(".hoodie/metadata/") {
+                true => Some(&path[..inner]),
+                false => Some(root),
+            }
+        }
         // an index's files are a folder deeper, as a Delta log's own folders are
         (_, Some(Part::LanceIndex)) => root_before(path, "_indices"),
         (_, Some(Part::DeltaSidecar | Part::DeltaStagedCommit(_))) => {
             root_before(path, "_delta_log")
+        }
+        // two folders down: `_refs/tags/<name>.json`, `data/<file>/<id>.blob`
+        (_, Some(Part::LanceTag | Part::LanceBranch | Part::LanceBlob | Part::IcechunkRef)) => {
+            let folder = above(path).trim_end_matches('/');
+            Some(above(above(folder).trim_end_matches('/')))
+        }
+        (Format::Lance, None) if path.contains("_refs/") => root_before(path, "_refs"),
+        (_, Some(Part::IcechunkRepo)) => Some(above(path)),
+        // a table's folder, and those of its partitions
+        (Format::DuckLake, _) => {
+            let mut root = above(path);
+            while root.trim_end_matches('/').rsplit('/').next()?.contains('=') {
+                root = above(root.trim_end_matches('/'));
+            }
+            Some(root)
         }
         // a file in its log's folder
         (_, Some(_)) => Some(above(above(path).trim_end_matches('/'))),
         // the log's folder itself, listed
         (_, None) => Some(above(path)),
     }
+}
+
+/// [`Tables::log_of`].
+pub(crate) fn log_of(r: &Record) -> Option<(Format, &str)> {
+    Tables::log_of(r)
 }
 
 /// A request's key, or the prefix it lists (without its last slash).
@@ -92,7 +124,7 @@ fn path_of(r: &Record) -> Option<&str> {
 }
 
 impl Tables {
-    fn of(records: &[&Record]) -> Self {
+    pub(crate) fn of(records: &[&Record]) -> Self {
         let mut roots = Vec::new();
         for r in records {
             let Some((format, root)) = Self::log_of(r) else {
@@ -101,7 +133,7 @@ impl Tables {
             // the formats whose data files' names do not say whose they are
             if !matches!(
                 format,
-                Format::Delta | Format::Iceberg | Format::Hudi | Format::Paimon
+                Format::Delta | Format::Iceberg | Format::Hudi | Format::Paimon | Format::Icechunk
             ) {
                 continue;
             }
@@ -113,11 +145,16 @@ impl Tables {
         Tables { roots }
     }
 
+    /// Each table's root, `bucket/folder/`.
+    pub(crate) fn places(&self) -> impl Iterator<Item = String> {
+        (self.roots.iter()).map(|(b, _, root)| format!("{}/{root}", b.as_deref().unwrap_or("")))
+    }
+
     /// The table whose log a request reads, writes or lists: its format and
     /// its root. None for a data file, whose name does not say.
     fn log_of(r: &Record) -> Option<(Format, &str)> {
         let path = path_of(r)?;
-        let part = part_of(path).filter(|p| !p.is_data());
+        let part = part_of(path).filter(|p| !p.is_guess());
         let format = match &part {
             Some(p) => p.format(),
             None if r.key.is_none() && !may_be_data(path) => listed_format(path)?.0,
@@ -128,10 +165,10 @@ impl Tables {
 
     /// The part a request's key names, when the run gives a reason to
     /// believe it: a data file counts only beside its table's log.
-    fn part(&self, r: &Record) -> Option<Part> {
+    pub(crate) fn part(&self, r: &Record) -> Option<Part> {
         let key = r.key.as_deref()?;
         match part_of(key) {
-            Some(part) if !part.is_data() => Some(part),
+            Some(part) if !part.is_guess() => Some(part),
             _ if may_be_data(key) => self.data_part(r.bucket.as_deref(), key).map(|t| t.0),
             _ => None,
         }
@@ -146,12 +183,21 @@ impl Tables {
             .iter()
             .filter(|(b, _, root)| b.as_deref() == bucket && key.starts_with(root.as_str()))
             .max_by_key(|(_, _, root)| root.len())
-            .and_then(|(_, f, root)| Some((data_of(*f)?, &key[..root.len()])))
+            .and_then(|(_, f, root)| {
+                let root = &key[..root.len()];
+                let part = match f {
+                    Format::Icechunk => {
+                        (key[root.len()..] == *"repo").then_some(Part::IcechunkRepo)
+                    }
+                    f => data_of(*f),
+                };
+                Some((part?, root))
+            })
     }
 
     /// The table a request is of, its format and its root: from its key, or
     /// from a listing's prefix.
-    fn table_of<'r>(&self, r: &'r Record) -> Option<(Format, &'r str)> {
+    pub(crate) fn table_of<'r>(&self, r: &'r Record) -> Option<(Format, &'r str)> {
         if let Some(t) = Self::log_of(r) {
             return Some(t);
         }
@@ -168,9 +214,7 @@ impl Tables {
         r.method == "GET"
             && !r.is_error()
             && !is_miss(r)
-            && self.part(r).is_some_and(|p| {
-                p.is_data() || matches!(p, Part::LanceData | Part::LanceIndex | Part::LanceDeletion)
-            })
+            && self.part(r).is_some_and(|p| p.is_content())
     }
 
     /// Where each read of the table begins among a format's requests, in
@@ -192,6 +236,10 @@ impl Tables {
                     | Part::HudiProperties
                     | Part::PaimonSnapshot(_)
                     | Part::PaimonHint
+                    | Part::LanceTag
+                    | Part::LanceBranch
+                    | Part::IcechunkRepo
+                    | Part::IcechunkRef
             ),
             None => r.key.is_none(),
         };
@@ -581,6 +629,15 @@ pub(crate) fn is_write(r: &Record) -> bool {
     matches!(r.method.as_str(), "PUT" | "POST" | "DELETE")
 }
 
+/// Whether what a key holds is another object once `r` is done: a part of an
+/// upload is none.
+fn writes_whole(r: &Record) -> bool {
+    matches!(
+        r.kind.as_str(),
+        "PutObject" | "CopyObject" | "CompleteMultipartUpload" | "DeleteObject"
+    )
+}
+
 pub(crate) fn header<'a>(r: &'a Record, name: &str) -> Option<&'a str> {
     r.request_headers()
         .iter()
@@ -749,6 +806,8 @@ pub fn episodes(records: &[Record]) -> Vec<Episode> {
     // one buffer a table (its bucket, root and format): two tables of a
     // format written at once are each their own steps
     let mut buffers: Vec<(Table, Vec<&Record>)> = Vec::new();
+    // files flushed with no commit yet, by table: a later one may take them
+    let mut waiting = Waiting::default();
     let mut probe: Vec<&Record> = Vec::new();
     let mut listing: Vec<&Record> = Vec::new();
     // requests that are nothing more: most of a large run, made into
@@ -759,7 +818,7 @@ pub fn episodes(records: &[Record]) -> Vec<Episode> {
         // a unit's last record stands for it: the Complete of an upload
         let r = *unit.last().expect("units are not empty");
         // idle buffers flush before anything newer is placed
-        flush_idle(&mut buffers, r.time, &tables, &mut out);
+        flush_idle(&mut buffers, r.time, &tables, &mut out, &mut waiting);
         if !probe.is_empty() && (r.time - probe.last().unwrap().time).num_milliseconds() > BURST {
             out.extend(flush_probe(std::mem::take(&mut probe)));
         }
@@ -775,7 +834,12 @@ pub fn episodes(records: &[Record]) -> Vec<Episode> {
             };
             buffers[pos].1.extend(unit.iter());
             if is_write(r) && part.as_ref().is_some_and(Part::commits) {
-                let (_, rs) = buffers.remove(pos);
+                let (_, mut rs) = buffers.remove(pos);
+                waiting.committed(table, r, &rs, &mut out);
+                let others = waiting.others(table, r, &mut rs);
+                if !others.is_empty() {
+                    buffers.push((table, others));
+                }
                 out.extend(step(f, rs, &tables));
             }
             continue;
@@ -805,9 +869,10 @@ pub fn episodes(records: &[Record]) -> Vec<Episode> {
     drop((items, units, sorted));
     out.extend(alone.iter().map(|r| single(r)));
     drop(alone);
-    for ((f, ..), rs) in buffers {
-        out.extend(loose(f, rs, &tables));
+    for (table, rs) in buffers {
+        waiting.flush(table, rs, &tables, &mut out);
     }
+    waiting.settle(records, &mut out);
     if !probe.is_empty() {
         out.extend(flush_probe(probe));
     }
@@ -828,13 +893,14 @@ fn flush_idle<'a>(
     now: DateTime<Utc>,
     tables: &Tables,
     out: &mut Vec<Episode>,
+    waiting: &mut Waiting<'a>,
 ) {
     let mut i = 0;
     while i < buffers.len() {
         let last = buffers[i].1.last().map(|r| r.time).unwrap_or(now);
         if (now - last).num_milliseconds() > IDLE {
-            let ((f, ..), rs) = buffers.remove(i);
-            out.extend(loose(f, rs, tables));
+            let (table, rs) = buffers.remove(i);
+            waiting.flush(table, rs, tables, out);
         } else {
             i += 1;
         }
@@ -1340,10 +1406,11 @@ fn step(f: Format, mut rs: Vec<&Record>, tables: &Tables) -> Vec<Episode> {
     let mut out = Vec::new();
     // reads of the table one after another before it are operations of their
     // own; the last may be what the commit is made of (a merge)
+    // (what was written before is the commit's: no read parts them)
+    let wrote = (rs.iter().position(|r| awaits(r, tables))).unwrap_or(rs.len());
     let from = tables.reads_of(f, &rs);
-    if let [.., last, _] = from[..]
-        && last > 0
-    {
+    let (_, before) = from.split_last().unwrap_or((&0, &[]));
+    if let Some(last) = before.iter().copied().rfind(|at| *at > 0 && *at <= wrote) {
         let commits = rs.split_off(last);
         out.extend(loose(f, rs, tables));
         rs = commits;
@@ -1453,6 +1520,22 @@ fn commit_step(f: Format, mut rs: Vec<&Record>) -> Episode {
             &[("action", action.clone()), ("instant", instant.clone())],
         ),
         (Part::HudiProperties, _) => p("hudi.properties", &[]),
+        (Part::LanceTag | Part::LanceBranch, _) => {
+            let file = file_name(commit.key.as_deref().unwrap_or(""));
+            let name = file.trim_end_matches(".json").to_string();
+            p(
+                match part {
+                    Part::LanceTag => "lance.tag",
+                    _ => "lance.branch",
+                },
+                &[("name", name)],
+            )
+        }
+        (Part::IcechunkRepo, _) => p("icechunk.commit", &[]),
+        (Part::IcechunkRef, _) => {
+            let dir = parent(commit.key.as_deref().unwrap_or(""));
+            p("icechunk.ref", &[("name", file_name(dir).to_string())])
+        }
         (Part::PaimonSnapshot(n), _) => p("paimon.snapshot", &[("n", n.to_string())]),
         (Part::PaimonHint, _) => p(
             "paimon.hint",
@@ -1497,6 +1580,7 @@ fn commit_step(f: Format, mut rs: Vec<&Record>) -> Episode {
             (keys.len(), bytes)
         };
         let (data, data_bytes) = of(|p| matches!(p, Part::LanceData));
+        let (blobs, blob_bytes) = of(|p| matches!(p, Part::LanceBlob));
         let (index, index_bytes) = of(|p| matches!(p, Part::LanceIndex));
         let (deletions, _) = of(|p| matches!(p, Part::LanceDeletion));
         if data > 0 {
@@ -1509,19 +1593,29 @@ fn commit_step(f: Format, mut rs: Vec<&Record>) -> Episode {
                 ],
             ));
         }
+        if blobs > 0 {
+            title.push(p(
+                "lance.blobs",
+                &[
+                    ("n", blobs.to_string()),
+                    ("s", plural(blobs)),
+                    ("size", human(blob_bytes)),
+                ],
+            ));
+        }
         if index > 0 {
             title.push(p("lance.index", &[("size", human(index_bytes))]));
         }
         if deletions > 0 {
             title.push(p("lance.deletions", &[]));
         }
-    } else if matches!(f, Format::Hudi | Format::Paimon) {
+    } else if matches!(f, Format::Hudi | Format::Paimon | Format::Icechunk) {
         // the data files alone: an instant's own states, markers and
         // manifests are how it commits, not what it brought
         let data: Vec<&str> = files
             .iter()
             .copied()
-            .filter(|k| part_of(k).is_some_and(|p| p.is_data()))
+            .filter(|k| part_of(k).is_some_and(|p| p.is_content()))
             .collect();
         let bytes: u64 = before
             .iter()
@@ -1569,10 +1663,283 @@ fn commit_step(f: Format, mut rs: Vec<&Record>) -> Episode {
     e
 }
 
+/// Whether a request wrote a file a commit has to name for anyone to read
+/// it: data, an index, a manifest. A log's checksum, a marker, an instant
+/// asked for or begun is none.
+pub(crate) fn awaits(r: &Record, tables: &Tables) -> bool {
+    use Part::*;
+    matches!(r.method.as_str(), "PUT" | "POST")
+        && tables.part(r).is_some_and(|p| {
+            !matches!(
+                p,
+                DeltaChecksum(_)
+                    | DeltaCompacted
+                    | HudiMarker
+                    | HudiProperties
+                    | HudiInstant { .. }
+                    | SlateGcBoundary
+                    | IcechunkOld
+            )
+        })
+}
+
+/// The instant in a Hudi data file's name, and whether it is sure to be the
+/// commit the file is of: a base file's is, a log file's may be its base's.
+pub(crate) fn instant_of(key: &str) -> Option<(&str, bool)> {
+    if part_of(key) != Some(Part::HudiData) {
+        return None;
+    }
+    let name = file_name(key);
+    match name.strip_prefix('.') {
+        // (`.<file>_<instant>.log.<n>_<token>`)
+        Some(log) => Some((log.split_once(".log.")?.0.rsplit_once('_')?.1, false)),
+        None => Some((name.rsplit_once('_')?.1.split('.').next()?, true)),
+    }
+}
+
+/// Files of tables written more than [`IDLE`] before anything committed
+/// them: what became of each group is known once a commit of its table
+/// comes, or the run ends.
+#[derive(Default)]
+struct Waiting<'a> {
+    of: std::collections::HashMap<Table<'a>, Vec<Group<'a>>>,
+    /// Those a commit came after that may or may not name them.
+    unsure: Vec<Group<'a>>,
+    /// The tables whose metadata the run wrote itself.
+    own: std::collections::HashSet<Table<'a>>,
+    /// The Hudi instants completed of each table, and when.
+    done: std::collections::HashMap<Table<'a>, std::collections::HashMap<String, DateTime<Utc>>>,
+}
+
+struct Group<'a> {
+    /// Its operation, by its place.
+    at: usize,
+    rs: Vec<&'a Record>,
+    /// When a commit came after it.
+    committed: Option<DateTime<Utc>>,
+}
+
+impl<'a> Waiting<'a> {
+    /// A buffer let go with no commit in it: operations of their own.
+    fn flush(
+        &mut self,
+        table: Table<'a>,
+        rs: Vec<&'a Record>,
+        tables: &Tables,
+        out: &mut Vec<Episode>,
+    ) {
+        let wrote: Vec<&Record> = (rs.iter().copied())
+            .filter(|r| awaits(r, tables) && !r.is_error())
+            .collect();
+        out.extend(loose(table.0, rs, tables));
+        if !wrote.is_empty() {
+            // (a buffer that wrote is one operation)
+            self.of.entry(table).or_default().push(Group {
+                at: out.len() - 1,
+                rs: wrote,
+                committed: None,
+            });
+        }
+    }
+
+    /// A commit point of `table` was written, with what led to it.
+    fn committed(
+        &mut self,
+        table: Table<'a>,
+        commit: &'a Record,
+        step: &[&'a Record],
+        out: &mut [Episode],
+    ) {
+        let part = commit.key.as_deref().and_then(part_of);
+        if matches!(part, Some(Part::IcebergMetadata(_))) {
+            self.own.insert(table);
+        }
+        let names = part.as_ref().is_some_and(Part::names_files);
+        if commit.is_error() || commit.method == "DELETE" || !names {
+            return;
+        }
+        let hudi = if let Some(Part::HudiInstant { instant, .. }) = &part {
+            let done = self.done.entry(table).or_default();
+            done.entry(instant.clone()).or_insert(commit.time);
+            true
+        } else {
+            false
+        };
+        let mut left = self.of.remove(&table).unwrap_or_default().into_iter();
+        let mut stay = Vec::new();
+        while let Some(mut g) = left.next() {
+            if hudi {
+                // the files' names say whose they are
+                let done = &self.done[&table];
+                let of = |r: &Record| {
+                    r.key.as_deref().and_then(instant_of).map(|(i, sure)| {
+                        // (a log file written once its instant was done has its base's)
+                        (done.get(i).is_some_and(|at| sure || r.time < *at), sure)
+                    })
+                };
+                if g.rs.iter().any(|r| of(r) == Some((false, true))) {
+                    stay.push(g);
+                    continue;
+                }
+                if g.rs.iter().all(|r| of(r).is_some_and(|(there, _)| there)) {
+                    g.say("loose.committed", commit.time, out);
+                    continue;
+                }
+            }
+            let later = left.as_slice().iter().flat_map(|g| &g.rs).chain(step);
+            if written_again(&g.rs, later) {
+                g.say("loose.again", commit.time, out);
+            } else {
+                g.say("loose.later", commit.time, out);
+                g.committed = Some(commit.time);
+                self.unsure.push(g);
+            }
+        }
+        if !stay.is_empty() {
+            self.of.insert(table, stay);
+        }
+    }
+
+    /// The files among a Hudi commit's that another instant's name is on,
+    /// one not completed: a second writer's, that wait for their own.
+    fn others(
+        &self,
+        table: Table<'a>,
+        commit: &Record,
+        rs: &mut Vec<&'a Record>,
+    ) -> Vec<&'a Record> {
+        let Some(Part::HudiInstant { instant, .. }) = commit.key.as_deref().and_then(part_of)
+        else {
+            return Vec::new();
+        };
+        let done = self.done.get(&table);
+        let theirs = |r: &&Record| {
+            is_write(r)
+                && r.method != "DELETE"
+                && (r.key.as_deref().and_then(instant_of))
+                    .is_some_and(|(i, _)| i != instant && !done.is_some_and(|d| d.contains_key(i)))
+        };
+        let (others, own) = std::mem::take(rs).into_iter().partition(theirs);
+        *rs = own;
+        others
+    }
+
+    /// The run is over: what no commit came after, and which of the others
+    /// the run read once a commit was there.
+    fn settle(mut self, records: &'a [Record], out: &mut [Episode]) {
+        for (table, groups) in std::mem::take(&mut self.of) {
+            // a catalog's commit is a request to the catalog: the run wrote
+            // the list of its files and never the table's metadata
+            let catalog = table.0 == Format::Iceberg && !self.own.contains(&table);
+            let database = table.0 == Format::DuckLake;
+            for g in groups {
+                let listed = g
+                    .rs
+                    .iter()
+                    .any(|r| r.key.as_deref().and_then(part_of) == Some(Part::IcebergManifestList));
+                if database || catalog && listed {
+                    g.say("loose.catalog", g.rs[0].time, out);
+                }
+            }
+        }
+        if self.unsure.is_empty() {
+            return;
+        }
+        // each file's writes and reads, in order: a read is of the write
+        // before it, which may be another group's
+        let place = |r: &'a Record| Some((r.bucket.as_deref(), r.key.as_deref()?));
+        let mut uses: std::collections::HashMap<_, Vec<&Record>> =
+            (self.unsure.iter().flat_map(|g| &g.rs))
+                .filter_map(|r| Some((place(r)?, Vec::new())))
+                .collect();
+        for r in records.iter().filter(|r| !r.is_error()) {
+            if (r.method == "GET" || writes_whole(r))
+                && let Some(of) = place(r).and_then(|k| uses.get_mut(&k))
+            {
+                of.push(r);
+            }
+        }
+        for of in uses.values_mut() {
+            of.sort_by_key(|r| (r.time, r.id));
+        }
+        for g in &self.unsure {
+            let Some(at) = g.committed else { continue };
+            // (its manifests aside: they are the commit's own)
+            let mut data = (g.rs.iter())
+                .filter(|r| {
+                    r.key.as_deref().is_some_and(|k| {
+                        may_be_data(k) || part_of(k).is_some_and(|p| p.is_content())
+                    })
+                })
+                .peekable();
+            let known = data.peek().is_some()
+                && data.all(|r| {
+                    let Some(of) = place(r).and_then(|k| uses.get(&k)) else {
+                        return false;
+                    };
+                    let then = of.iter().skip_while(|u| (u.time, u.id) <= (r.time, r.id));
+                    then.take_while(|u| u.method == "GET" || g.rs.iter().any(|w| w.id == u.id))
+                        .any(|u| u.method == "GET" && u.time > at)
+                });
+            if known {
+                g.say("loose.committed", at, out);
+            }
+        }
+    }
+}
+
+impl Group<'_> {
+    /// What its operation is said to be, now that it is known: `at` is when
+    /// the commit came.
+    fn say(&self, key: &'static str, at: DateTime<Utc>, out: &mut [Episode]) {
+        let e = &mut out[self.at];
+        let gap = (at - e.end).num_microseconds().unwrap_or(0).max(0) as f64 / 1000.0;
+        let more = e.more();
+        // (its own words stay when it says no more than files written)
+        let Some(said) = more
+            .title
+            .first_mut()
+            .filter(|t| t.key.starts_with("loose."))
+        else {
+            return;
+        };
+        let arg = |name: &str| said.args.get(name).map(|v| v.to_string());
+        let (Some(n), Some(s), Some(size)) = (arg("n"), arg("s"), arg("size")) else {
+            return;
+        };
+        let mut args = vec![("n", n), ("s", s), ("size", size)];
+        if matches!(key, "loose.committed" | "loose.later") {
+            args.push(("gap", sonde_fmt::duration(gap)));
+        }
+        *said = p(key, &args);
+    }
+}
+
+/// Whether every file of `rs` was written again later, the same bytes (by
+/// the store's ETag) in the same folder under another name.
+fn written_again<'r, 'a: 'r>(rs: &[&Record], later: impl Iterator<Item = &'r &'a Record>) -> bool {
+    let etag = |r: &Record| {
+        (r.request_bytes.get().unwrap_or(0) > 0)
+            .then(|| response_header(r, "etag").map(str::to_string))
+            .flatten()
+    };
+    let later: Vec<(String, &str)> = later
+        .filter(|r| is_write(r) && !r.is_error())
+        .filter_map(|r| Some((etag(r)?, r.key.as_deref()?)))
+        .collect();
+    !later.is_empty()
+        && rs.iter().all(|r| {
+            let (Some(tag), Some(k)) = (etag(r), r.key.as_deref()) else {
+                return false;
+            };
+            (later.iter()).any(|(t, l)| *t == tag && *l != k && parent(l) == parent(k))
+        })
+}
+
 /// A format's requests with no commit point: each read of the table one
 /// operation ([`Tables::reads_of`]), or files left uncommitted.
 fn loose(f: Format, mut rs: Vec<&Record>, tables: &Tables) -> Vec<Episode> {
-    let mut from = match rs.iter().any(|r| is_write(r)) {
+    let mut from = match rs.iter().any(|r| awaits(r, tables)) {
         true => Vec::new(),
         false => tables.reads_of(f, &rs),
     };
@@ -1595,7 +1962,27 @@ fn loose(f: Format, mut rs: Vec<&Record>, tables: &Tables) -> Vec<Episode> {
 
 fn loose_one(f: Format, rs: Vec<&Record>, tables: &Tables) -> Episode {
     let (writes, bytes) = written(&rs, None);
-    if !writes.is_empty() {
+    let awaited = rs.iter().any(|r| awaits(r, tables));
+    if !writes.is_empty() && !awaited && rs.iter().all(|r| is_write(r)) {
+        // what a format keeps beside its commits, and none names
+        return build(
+            Shape::Step,
+            Some(f),
+            vec![p(
+                "loose.beside",
+                &[
+                    ("n", writes.len().to_string()),
+                    ("s", plural(writes.len())),
+                    ("size", human(bytes)),
+                ],
+            )],
+            rs,
+        );
+    }
+    if awaited {
+        // (those a commit has to name: no marker beside them)
+        let of: Vec<&Record> = (rs.iter().copied()).filter(|r| awaits(r, tables)).collect();
+        let (writes, bytes) = written(&of, None);
         return build(
             Shape::Step,
             Some(f),
@@ -1647,7 +2034,7 @@ fn loose_one(f: Format, rs: Vec<&Record>, tables: &Tables) -> Episode {
         .filter(|r| {
             matches!(
                 r.key.as_deref().and_then(part_of),
-                Some(Part::LanceData | Part::LanceIndex | Part::LanceDeletion)
+                Some(Part::LanceData | Part::LanceIndex | Part::LanceDeletion | Part::LanceBlob)
             )
         })
         .collect();
@@ -1726,6 +2113,16 @@ fn loose_one(f: Format, rs: Vec<&Record>, tables: &Tables) -> Episode {
     build(Shape::Step, Some(f), title, rs)
 }
 
+/// Who can make a finding's change ([`Observation::mend`]).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Mend {
+    /// `code`, `setting` or `library`.
+    pub who: &'static str,
+    /// Whose setting, or whose requests: `Hadoop s3a`, `Iceberg`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub of: Option<String>,
+}
+
 /// Something worth knowing about a run.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1776,6 +2173,12 @@ pub struct Observation {
     /// What to change in the program, by SDK.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fixes: Vec<crate::fixes::Fix>,
+    /// Who can make its change: `code` (the program's own), `setting` (of
+    /// the table, the engine or the bucket), or `library`: the requests are an
+    /// engine's or a table format's own, and no change to the code or a setting is
+    /// known to leave them out (54.0). None where the change is not told.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mend: Option<Mend>,
     /// Where in the program its requests were sent from, most first, when
     /// the program says (`x-sonde-caller`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1924,6 +2327,8 @@ pub fn shared_notes(episodes: &[Episode]) -> Vec<(Format, String, usize, usize)>
         Format::Lance,
         Format::Hudi,
         Format::Paimon,
+        Format::Icechunk,
+        Format::DuckLake,
     ] {
         let of_f: Vec<&Episode> = episodes.iter().filter(|e| e.format == Some(f)).collect();
         let each: Vec<Vec<String>> = of_f.iter().map(|e| e.notes()).collect();
@@ -2953,6 +3358,211 @@ mod tests {
     }
 
     #[test]
+    fn icechunk_ducklake_and_lance_branches_are_steps() {
+        let put = |id, ms, key: &str| rec(id, ms, "PUT", "PutObject", Some(key), 200);
+        let titles = |rs: &[Record]| -> Vec<(String, Option<Format>)> {
+            (episodes(rs).iter().map(|e| (e.title(), e.format))).collect()
+        };
+        assert_eq!(
+            titles(&[
+                put(1, 0, "ice/chunks/8A2KWFXMSK757XJ3E010"),
+                put(2, 1, "ice/snapshots/8A2KWFXMSK757XJ3E010"),
+                put(3, 2, "ice/repo"),
+                // no Icechunk repository's
+                put(4, 3, "docs/repo"),
+            ]),
+            [
+                (
+                    "commit: a new snapshot · 1 file (100 B)".into(),
+                    Some(Format::Icechunk)
+                ),
+                ("PutObject b/docs/repo · 100 B".into(), None),
+            ]
+        );
+        let lake = "m/t/p=1/ducklake-01a2cae3-e672-7240-b88a-e4901d37ecd4.parquet";
+        let rs = [put(1, 0, lake), put(2, 9_000, "m/u/x")];
+        assert_eq!(
+            titles(&rs)[0],
+            (
+                "1 file written (100 B); the commit is the catalog's, not in this recording".into(),
+                Some(Format::DuckLake)
+            )
+        );
+        assert!(observations(&rs, &episodes(&rs)).is_empty());
+        let v = "_versions/18446744073709551613.manifest";
+        assert_eq!(
+            titles(&[
+                put(1, 0, "d.lance/_refs/tags/one.json"),
+                put(2, 1, "d.lance/_refs/branches/dev.json"),
+                put(3, 2, "d.lance/tree/dev/data/a.lance"),
+                put(4, 3, "d.lance/data/b/1.blob"),
+                put(5, 4, &format!("d.lance/tree/dev/{v}")),
+                put(6, 5, &format!("d.lance/{v}")),
+            ])
+            .into_iter()
+            .map(|t| t.0)
+            .collect::<Vec<_>>(),
+            [
+                "tag one written",
+                "branch dev made",
+                "version 2 committed · 1 data file (100 B)",
+                "version 2 committed · 1 blob file (100 B)",
+            ]
+        );
+    }
+
+    /// Files written long before their commit: what became of them is said,
+    /// and a warning is for those no commit of the run took.
+    #[test]
+    fn files_committed_late_are_not_said_to_be_uncommitted() {
+        let put = |id, ms, key: &str| rec(id, ms, "PUT", "PutObject", Some(key), 200);
+        let warned = |rs: &[Record]| {
+            (observations(rs, &episodes(rs)).into_iter())
+                .find(|o| o.kind == "obs.orphans")
+                .map(|o| o.text)
+        };
+        let title = |rs: &[Record], id: u64| {
+            let eps = episodes(rs);
+            let of = eps.iter().find(|e| e.records.contains(&id)).unwrap();
+            of.title()
+        };
+        let part = "lake/t/part-00000-a.snappy.parquet";
+        let commit = "lake/t/_delta_log/00000000000000000003.json";
+
+        // a commit four seconds later may name them: not known, not warned of
+        let late = [put(1, 0, part), put(2, 4_000, commit)];
+        assert!(warned(&late).is_none());
+        assert!(title(&late, 1).ends_with("which files it names is not recorded"));
+        // read once it was there: committed
+        let mut read = late.to_vec();
+        read.push(rec(3, 5_000, "GET", "GetObject", Some(part), 200));
+        assert_eq!(
+            title(&read, 1),
+            "1 file written, committed 4.00 s later (100 B)"
+        );
+        // written again before anything read it: a write is no read, and a
+        // read after it is of what it wrote
+        let mut twice = vec![
+            put(1, 0, part),
+            put(2, 4_000, commit),
+            put(3, 5_000, part),
+            put(4, 9_000, "lake/t/_delta_log/00000000000000000004.json"),
+        ];
+        let unknown =
+            |rs: &[Record], id| title(rs, id).ends_with("which files it names is not recorded");
+        assert!(unknown(&twice, 1) && unknown(&twice, 3));
+        twice.push(rec(5, 9_500, "GET", "GetObject", Some(part), 200));
+        assert!(unknown(&twice, 1));
+        assert_eq!(
+            title(&twice, 3),
+            "1 file written, committed 4.00 s later (100 B)"
+        );
+        // no commit, one that failed, another table's, a checkpoint: none took them
+        let mut failed = put(2, 4_000, commit);
+        failed.status = Some(412);
+        let other = put(2, 4_000, "lake/u/_delta_log/00000000000000000003.json");
+        let hint = put(2, 4_000, "lake/t/_delta_log/_last_checkpoint");
+        for then in [failed, other, hint] {
+            let log = "lake/t/_delta_log/00000000000000000002.json";
+            let read = rec(9, -9_000, "GET", "GetObject", Some(log), 200);
+            let rs = [read, put(1, 0, part), then];
+            assert!(
+                warned(&rs).unwrap().starts_with("files were written"),
+                "{rs:?}"
+            );
+        }
+
+        // an attempt given up, its bytes written again and then committed
+        let tagged = |id, ms, key: &str, tag: &str| {
+            let mut r = put(id, ms, key);
+            r.lists_mut()
+                .response_headers
+                .push(reqlog::Header::new("etag", tag));
+            r
+        };
+        let again = [
+            tagged(1, 0, part, "\"x\""),
+            tagged(2, 5_000, "lake/t/part-00000-b.snappy.parquet", "\"x\""),
+            put(3, 5_100, commit),
+        ];
+        assert!(
+            warned(&again)
+                .unwrap()
+                .contains("the same bytes again under other names")
+        );
+        // (in another folder it is another partition's)
+        let mut apart = again.clone();
+        apart[1].key = Some("lake/t/p=1/part-00000-b.snappy.parquet".into());
+        assert!(warned(&apart).is_none());
+
+        // a log's checksum after its commit is no file left without one
+        let crc = [
+            put(1, 0, commit),
+            put(2, 100, "lake/t/_delta_log/00000000000000000003.crc"),
+        ];
+        assert!(warned(&crc).is_none());
+
+        // an Iceberg catalog commits where no request to the store says so
+        let mut ice = vec![
+            put(1, 0, "t/data/00000-0-a.parquet"),
+            put(2, 10, "t/metadata/a-m0.avro"),
+        ];
+        assert!(warned(&ice).is_some());
+        ice.push(put(3, 20, "t/metadata/snap-1-0-a.avro"));
+        assert!(warned(&ice).is_none());
+        assert!(title(&ice, 3).contains("the commit is the catalog's"));
+        // the run that writes the table's metadata itself did not get there
+        ice.insert(0, put(9, -5_000, "t/metadata/00001-x.metadata.json"));
+        assert!(warned(&ice).is_some());
+    }
+
+    /// A Hudi file's name says which instant it is of, and its metadata
+    /// table is a table of its own, no Iceberg one.
+    #[test]
+    fn hudi_files_are_their_instants() {
+        let put = |id, ms, key: &str| rec(id, ms, "PUT", "PutObject", Some(key), 200);
+        let file =
+            |at: &str| format!("h/p/45b57830-3fc9-4b50-8e13-7f26a844d400-0_1-31-35_{at}.parquet");
+        let (a, b) = ("20261231070815116", "20261231070828186");
+        let rs = [
+            put(1, 0, &format!("h/.hoodie/timeline/{a}.commit.requested")),
+            put(2, 100, &file(a)),
+            // another's, whose commit never comes
+            put(3, 4_000, &file(b)),
+            put(
+                4,
+                8_000,
+                "h/.hoodie/metadata/files/files-0000-0_0-5-4_20261231070815116.hfile",
+            ),
+            put(
+                5,
+                8_050,
+                &format!("h/.hoodie/metadata/.hoodie/timeline/{a}_20261231070827792.deltacommit"),
+            ),
+            put(
+                6,
+                8_100,
+                &format!("h/.hoodie/timeline/{a}_20261231070827942.commit"),
+            ),
+        ];
+        let eps = episodes(&rs);
+        let titles: Vec<String> = eps.iter().map(Episode::title).collect();
+        assert!(
+            eps.iter().all(|e| e.format == Some(Format::Hudi)),
+            "{titles:?}"
+        );
+        assert_eq!(
+            titles,
+            [
+                "1 file written, committed 8.00 s later (100 B)",
+                "1 file written, no commit followed (100 B)",
+                "metadata table: deltacommit 20261231070815116 · 1 file (100 B)",
+                "commit 20261231070815116",
+            ]
+        );
+    }
+
+    #[test]
     fn unfinished_multipart_and_aborts() {
         let create = rec(1, 0, "POST", "CreateMultipartUpload", Some("big"), 200);
         let p1 = with_query(
@@ -3399,6 +4009,65 @@ mod tests {
         let cleared = eps.iter().find(|e| e.records == [8]).unwrap();
         assert_eq!(cleared.format, Some(Format::Hudi));
         assert_eq!(cleared.title(), "1 file deleted");
+    }
+
+    #[test]
+    fn hudi_files_of_several_writes_are_committed_by_their_own() {
+        let (a, b) = ("20261112093000123", "20261112093000456");
+        let base = |id, at, i: &str| {
+            let k = format!("t/dt=1/{id}a-0_0-1-2_{i}.parquet");
+            req(id, at, "PUT", &k, 4000)
+        };
+        let log = |id, at, i: &str| {
+            let k = format!("t/dt=1/.{id}a-0_{i}.log.1_0-1-2");
+            req(id, at, "PUT", &k, 4000)
+        };
+        let done =
+            |id, at, i: &str| req(id, at, "PUT", &format!("t/.hoodie/{i}.deltacommit"), 1200);
+        let said = |rs: &[Record]| {
+            let eps = episodes(rs);
+            eps.iter().find(|e| e.records[0] == 1).unwrap().title()
+        };
+        // a base file is its commit's; a log file beside it is known to be by its own instant only
+        let t = said(&[base(1, 0, a), log(2, 10, a), done(3, 5000, a)]);
+        assert!(t.starts_with("2 files written, committed"), "{t}");
+        let t = said(&[base(1, 0, a), log(2, 10, b), done(3, 5000, a)]);
+        assert!(t.ends_with("which files it names is not recorded"), "{t}");
+        // at once, too: each commit has its own files, and one with none is said
+        let near = [
+            base(1, 0, a),
+            base(2, 10, b),
+            done(3, 500, a),
+            done(4, 900, b),
+        ];
+        let titles =
+            |rs: &[Record]| -> Vec<String> { episodes(rs).iter().map(Episode::title).collect() };
+        assert_eq!(
+            titles(&near),
+            [
+                format!("deltacommit {a} · 1 file (3.9 KiB)"),
+                format!("deltacommit {b} · 1 file (3.9 KiB)")
+            ]
+        );
+        assert!(titles(&near[..3])[1].contains("no commit followed"));
+        // an older Hudi names a log file by its base's instant, done before it
+        let t = said(&[log(1, 0, a), done(2, 5000, b)]);
+        assert!(t.ends_with("which files it names is not recorded"), "{t}");
+        let mut rs = vec![done(9, -9000, a), log(1, 0, a), done(2, 5000, b)];
+        let late = |rs: &[Record]| {
+            let eps = episodes(rs);
+            eps.iter().find(|e| e.records.contains(&1)).unwrap().title()
+        };
+        assert!(late(&rs).ends_with("which files it names is not recorded"));
+        rs.push(done(3, 9000, a));
+        assert!(!late(&rs).contains("written, committed"), "{}", late(&rs));
+        // two writes' files at once: committed once both are, and not before
+        let mut two = vec![base(1, 0, a), base(2, 10, b), done(3, 5000, a)];
+        let t = said(&two);
+        assert!(t.contains("no commit followed"), "{t}");
+        two.push(done(4, 9000, b));
+        let t = said(&two);
+        assert!(t.starts_with("2 files written, committed"), "{t}");
     }
 
     #[test]

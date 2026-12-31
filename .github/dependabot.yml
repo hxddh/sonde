@@ -61,6 +61,7 @@ updates:
     directory: "/tests/integration/minio"
     schedule: { interval: monthly }
   - package-ecosystem: pip
-    directories: ["/.github", "/tools/accuracy"]
+    # (tools/engines: the engines of the nightly's `engines`; Spark's jars are run.py's, moved by hand with pyspark)
+    directories: ["/.github", "/tools/accuracy", "/tools/engines/requirements"]
     schedule: { interval: monthly }
     groups: { python: { patterns: ["*"] } }

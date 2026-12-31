@@ -416,6 +416,7 @@ pub fn finding(
         keeps_bytes: false,
         timed_ids: Vec::new(),
         fixes: limit.fixes.clone(),
+        mend: None,
         callers: Vec::new(),
         sdk: sonde_proxy::callers::sdk_of(records),
         identity: IDENTITY.into(),

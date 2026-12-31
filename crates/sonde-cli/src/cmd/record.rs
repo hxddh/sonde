@@ -904,6 +904,15 @@ pub(super) fn print_summary_of(
         ));
     }
     spent.into_iter().for_each(&say);
+    // whether a table takes several writers: said of each, once (one that
+    // takes one alone is among what the run takes for granted)
+    if let Some(p) = &a.why.publishing {
+        for t in &p.tables {
+            if t.guard != sonde_analysis::tables::Guard::None {
+                say(format!("  {}", t.text));
+            }
+        }
+    }
     // what it takes for granted: no mistake, and no finding
     if let Some(x) = (a.why.premises.as_ref()).filter(|x| !x.premises.is_empty()) {
         const SAID: usize = 3;

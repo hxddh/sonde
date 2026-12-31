@@ -1,0 +1,130 @@
+# What is true of each job of jobs.py, from what the job does and from what the table's own documentation says of its
+# commits. `crates/analysis/tests/real_engines.rs` holds a recording of each to it: those kept in
+# `crates/analysis/tests/fixtures/engines`, on every change, and those of the engines as they are today, each night.
+#
+#   env       the Python it runs in (requirements/ENV.txt)
+#   format    the table format, and `commits`, how many it made; none of a job that writes files alone
+#   free      how many of them nothing kept from another writer's, where `guard` is none and some were kept
+#   guard     what keeps two writers apart: condition, lock, catalog, none
+#   premises  what must hold for the run to be right, and nothing in it makes sure of
+#   says      a part of some operation's title
+#   args      given to `sonde run`
+# Of every job: it ended well, sonde warns of nothing, and no file is said to be in no version.
+
+[delta-rs]
+env = "tables"
+format = "Delta"
+guard = "condition"
+commits = 3
+
+[delta-duckdb]
+env = "tables"
+format = "Delta"
+guard = "condition"
+commits = 2
+
+[iceberg-pyiceberg]
+env = "tables"
+format = "Iceberg"
+guard = "catalog"
+commits = 4
+
+[iceberg-late]
+# (a file is there four seconds before the commit that names it)
+env = "tables"
+format = "Iceberg"
+guard = "catalog"
+commits = 3
+says = ["committed"]
+
+[iceberg-spark-v3]
+# (a Hadoop catalog commits by a rename: no condition)
+env = "spark"
+format = "Iceberg"
+guard = "none"
+commits = 4
+premises = ["oneWriter"]
+
+[hudi-spark]
+env = "spark"
+format = "Hudi"
+guard = "none"
+commits = 2
+premises = ["oneWriter"]
+says = ["deltacommit"]
+
+[hudi-lock]
+# (its first commit with no lock, the two after it under Hudi's own, a file in the table)
+env = "spark"
+format = "Hudi"
+guard = "none"
+commits = 3
+free = 1
+premises = ["oneWriter"]
+
+[paimon]
+# (its fsspec and s3fs's do not go together)
+env = "paimon"
+format = "Paimon"
+guard = "none"
+commits = 3
+premises = ["oneWriter"]
+
+[lance]
+env = "tables"
+format = "Lance"
+guard = "condition"
+commits = 3
+
+[lance-late]
+env = "tables"
+format = "Lance"
+guard = "condition"
+commits = 2
+says = ["committed"]
+
+[lance-branch]
+env = "tables"
+format = "Lance"
+guard = "condition"
+says = ["tag one", "branch dev"]
+
+[lancedb]
+env = "tables"
+format = "Lance"
+guard = "condition"
+
+[slatedb]
+env = "tables"
+format = "SlateDB"
+guard = "condition"
+
+[icechunk]
+env = "tables"
+format = "Icechunk"
+guard = "condition"
+commits = 4
+
+[ducklake]
+# (its catalog is a database of its own: the store sees the files alone)
+env = "tables"
+format = "DuckLake"
+
+[zarr]
+env = "tables"
+premises = ["oneVersion", "stillMissing"]
+
+[polars]
+env = "tables"
+premises = ["oneVersion"]
+
+[daft]
+env = "tables"
+
+[ray]
+env = "ml"
+
+[litdata]
+# (it gives object_store options of its own, and with them AWS_ALLOW_HTTP is not read: --tls)
+env = "ml"
+args = ["--tls"]

@@ -26,7 +26,8 @@ and, run again, says what the change did. JSON on stdout, no prompts.
 
    `diagnoses[0]` is the next change. Make **every** `diagnoses[0].members[].fix` (its `code` adapted to the
    program, or its `setting`) at that member's `at[].file:line` (`file` is relative to `run.cwd`). Leave a finding
-   its diagnosis's `expected` names: the project keeps it on purpose. A fix out of your reach (the input's layout,
+   its diagnosis's `expected` names: the project keeps it on purpose. Leave one whose `mend.who` is
+   `library`: it is the engine's own. A fix out of your reach (the input's layout,
    another team's service, the store's setting): leave it, say so in your report, and take the next diagnosis.
 
    No diagnosis, or still slow? `why` says what the run was doing: `why.whole.parts[]` its time from start to exit by state

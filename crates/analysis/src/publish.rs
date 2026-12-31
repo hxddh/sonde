@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 use reqlog::{Deleted, Record};
 use serde::Serialize;
 
-use crate::episode::{common_folder, folder_of, query};
+use crate::episode::{Tables, common_folder, folder_of, query};
 use crate::left::made;
 use crate::phrase::{Phrase, p, plural};
 use crate::profile::{end_us, start_us};
@@ -384,6 +384,15 @@ pub struct Publishing {
     pub more_steps: usize,
     /// None where the order is right.
     pub gaps: Vec<Risk>,
+    /// The tables it committed to: their versions, and what keeps two
+    /// writers apart (54.0). Their files are in no step.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tables: Vec<crate::tables::Table>,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub more_tables: usize,
+    /// What each table rests on is of every one, drawn or not.
+    #[serde(skip)]
+    pub undrawn: Vec<crate::tables::Table>,
     pub basis: &'static str,
     pub phrases: Vec<Phrase>,
     pub text: String,
@@ -480,13 +489,76 @@ pub(crate) fn joined_in_order(
     out
 }
 
-/// [`Publishing`] of a run that puts a marker beside its data, or whose
-/// deletes come before what replaces them; none of any other. `start` in
-/// µs: the first request's.
-pub fn publishing(records: &[Record], start: i64) -> Option<Publishing> {
+/// [`Publishing`] of a run that commits to a table, puts a marker beside its
+/// data, or whose deletes come before what replaces them; none of any
+/// other. `start` in µs: the first request's. `formats`: a request of it is
+/// a table format's.
+pub fn publishing(records: &[Record], start: i64, formats: bool) -> Option<Publishing> {
+    let mut tables = Vec::new();
+    if formats {
+        let logs = Tables::of(&records.iter().collect::<Vec<_>>());
+        tables = crate::tables::tables(records, &logs, start);
+    }
+    // (what is in a table's folder is drawn as its versions)
+    let roots: Vec<(String, String)> = (tables.iter())
+        .filter_map(|t| t.name.split_once('/'))
+        .map(|(b, root)| (b.to_string(), format!("{root}/")))
+        .collect();
+    let ordered = steps(records, start, &roots);
+    if tables.is_empty() {
+        return ordered;
+    }
+    let mut out = ordered.unwrap_or_else(|| Publishing {
+        steps: Vec::new(),
+        more_steps: 0,
+        gaps: Vec::new(),
+        tables: Vec::new(),
+        more_tables: 0,
+        undrawn: Vec::new(),
+        basis: crate::depth::MEASURED,
+        phrases: Vec::new(),
+        text: String::new(),
+    });
+    let n: usize = tables.iter().map(|t| t.commits).sum();
+    let free: usize = tables.iter().map(|t| t.free).sum();
+    if !out.phrases.is_empty() {
+        out.phrases.push(p("publish.and", &[]));
+    }
+    out.phrases.push(p(
+        "publish.tables",
+        &[
+            ("n", n.to_string()),
+            ("s", plural(n)),
+            ("m", tables.len().to_string()),
+            ("ms", plural(tables.len())),
+        ],
+    ));
+    if let Some(ms) = (tables.iter().filter_map(|t| t.waited_ms)).max_by(f64::total_cmp) {
+        let time = sonde_fmt::duration(ms);
+        out.phrases
+            .push(p("publish.tables.waited", &[("time", time)]));
+    }
+    if free > 0 {
+        out.phrases
+            .push(p("publish.tables.free", &[("n", free.to_string())]));
+    }
+    out.text = crate::phrase::en(&out.phrases);
+    (out.tables, out.undrawn) = crate::tables::told(tables);
+    out.more_tables = out.undrawn.len();
+    Some(out)
+}
+
+/// The steps outside any table, and the gaps.
+fn steps(records: &[Record], start: i64, roots: &[(String, String)]) -> Option<Publishing> {
+    let of_table = |r: &Record| {
+        (roots.iter()).any(|(b, root)| {
+            r.bucket.as_deref() == Some(b)
+                && (r.key.as_deref()).is_some_and(|k| k.starts_with(root.as_str()))
+        })
+    };
     let marks = |r: &Record| (r.key.as_deref()).is_some_and(|k| is_marker(k) || is_pointer(k));
     let deletes = |r: &Record| matches!(r.kind.as_str(), "DeleteObject" | "DeleteObjects");
-    let marked = records.iter().any(|r| writes_object(r) && marks(r));
+    let marked = (records.iter()).any(|r| writes_object(r) && marks(r) && !of_table(r));
     if !marked && !records.iter().any(deletes) {
         return None;
     }
@@ -506,7 +578,7 @@ pub fn publishing(records: &[Record], start: i64) -> Option<Publishing> {
     if gone.is_empty() && early.is_empty() {
         // (a marker is told of beside data alone: a state file written over
         // and over publishes nothing)
-        let mut data = records.iter().filter(|r| writes_object(r) && !marks(r));
+        let mut data = (records.iter()).filter(|r| writes_object(r) && !marks(r) && !of_table(r));
         if !marked || data.next().is_none() {
             return None;
         }
@@ -522,7 +594,9 @@ pub fn publishing(records: &[Record], start: i64) -> Option<Publishing> {
     // (a folder's shape is reckoned once: a million writes are of a few)
     let mut shapes: HashMap<String, String> = HashMap::new();
     for (i, r) in records.iter().enumerate() {
-        let does = if deletes(r) && made(r) {
+        let does = if of_table(r) {
+            continue;
+        } else if deletes(r) && made(r) {
             Does::Delete
         } else if writes_object(r) {
             if marks(r) { Does::Mark } else { Does::Write }
@@ -637,6 +711,9 @@ pub fn publishing(records: &[Record], start: i64) -> Option<Publishing> {
         steps,
         more_steps,
         gaps,
+        tables: Vec::new(),
+        more_tables: 0,
+        undrawn: Vec::new(),
         basis: crate::depth::MEASURED,
         text: crate::phrase::en(&phrases),
         phrases,
