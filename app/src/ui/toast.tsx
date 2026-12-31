@@ -13,7 +13,8 @@ import { Toast, type ToastEntry, ToastManager, ToastStack } from "nsh/base";
 import { currentWindow, focusedWindow, isAvailable } from "nsh/desktop";
 import { t } from "../i18n";
 import { Icon, type IconName } from "./icon";
-import { Button, EMPHASIS, glass, IconButton, POPUP, Strong, SURFACE, TEXT, TONE, type Tone, TOAST_MOTION } from "./kit";
+import { Button, EMPHASIS, IconButton, POPUP, Strong, SURFACE, TEXT, TONE, type Tone, TOAST_MOTION } from "./kit";
+import { glass } from "./material";
 
 export type ToastKind = "success" | "error" | "warning" | "info";
 
@@ -155,7 +156,7 @@ function Item(props: { entry: ToastEntry }) {
       accessibilityLabel={[content().title, content().description].filter(Boolean).join(". ")}
       onDismissRequest={() => dismissToast(props.entry.id)}
       class={`${POPUP} ${SURFACE.toast} flex-row items-start gap-2 px-3 py-3 ${TOAST_MOTION}`}
-      style={glass}
+      style={glass()}
       startingClass="opacity-0 translate-y-3"
       endingClass="opacity-0 scale-95"
       swipingClass="transition-none"

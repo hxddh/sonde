@@ -2,6 +2,47 @@
 
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org).
 
+## [55.0.0] - 2026-12-31
+
+Software others wrote, told right: whose request it was, what it was for, and what you can do about it.
+
+### Added
+
+- **What restic, kopia, Litestream, ClickHouse, DVC and MLflow do is said in their own words**: a backup, a cleanup, a sync, a push, in place
+  of hundreds of requests with no name.
+- JSON: those six as `format`, and `(not named: <client>)` for a sender sonde cannot name.
+- For contributors: ten jobs of ready-made software join those recorded each night and held on every change.
+
+### Changed
+
+- **Breaking: of ready-made software, advice is only what its user can do.** Its own setting where there is one (Litestream's `sync-interval`,
+  ClickHouse's `async_insert`); the rest is a plain fact, with no code to change and in no saving. [What moves in the JSON](docs/contract.md).
+- **Breaking: no saving comes from time in which nothing was asked of the store**, before a run's first request and after its last.
+- On macOS, menus, tips and the palette show the system's glass (from macOS 26) or a lighter blur before it; side panels are solid.
+- Newer AWS SDKs, pyarrow and tokio in what sonde is checked with and builds on.
+
+### Fixed
+
+- **A trial said *broke* of programs that had lost nothing**: those that name what they write by chance or by its content (restic, ClickHouse,
+  DVC) are read by what they left, and *unclear* is said where that cannot be told.
+- **A request could be put to a line of another program.** The uploads of a tool that a script started were said to be the script's.
+- A file its only writer read before writing it again was said to be made by two at once.
+
+### 中文
+
+把别人写好的软件说对：请求是谁发的、为了什么、你能做什么。
+
+- 新增**用软件自己的说法说明 restic、kopia、Litestream、ClickHouse、DVC 和 MLflow 做了什么**：一次备份、一次清理、一次同步、一次推送，不再是几百条没有名字的请求。
+- 新增 JSON：`format` 可以是上面六种；说不出发送者时写作 `(not named: <客户端>)`。
+- 面向贡献者：十个现成软件的作业加入每晚录制，并在每次改动时核对。
+- **不兼容变更：对现成的软件，只给使用者做得到的建议。** 它自己有设置就说设置（Litestream 的 `sync-interval`、ClickHouse 的 `async_insert`）；其余只陈述事实，不要求改代码，也不计入可节省的量。[JSON 的变化](docs/contract.md)。
+- **不兼容变更：没有向存储发请求的时间不再算进可节省的量**，即第一个请求之前和最后一个请求之后的时间。
+- 变更：macOS 上的菜单、提示和命令面板使用系统的玻璃材质（macOS 26 起），更早的系统用更轻的模糊；侧边面板改为不透明。
+- 变更：更新了用于构建和检验的 AWS SDK、pyarrow 和 tokio。
+- 修复：**没有丢数据的程序被试验判为「出错」。** restic、ClickHouse、DVC 这类按随机数或内容给文件取名的程序，现在按最终留下的内容判断；判断不了的说「无法判断」。
+- 修复：**请求可能被记到另一个程序的代码行上。** 脚本启动的工具所做的上传，曾被说成是脚本自己发的。
+- 修复：唯一的写者先读再重写同一个文件，曾被说成两方同时创建。
+
 ## [54.0.0] - 2026-12-31
 
 Table formats, told right: what is committed, whether several writers are safe, and who can make a change.

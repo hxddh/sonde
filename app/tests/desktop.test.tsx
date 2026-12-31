@@ -3,6 +3,7 @@
 import { expect, test } from "nsh/test";
 import { openDemo, openExample, desktop, live, goneOrBusy, place, open, slow } from "./helpers";
 import type { Signals } from "../src/types";
+import { materialOf } from "../src/ui/material";
 // the commands program.rs's scrub_command is held to, as the app shows them
 import scrubCorpus from "../../tests/scrub-corpus.json";
 import enWords from "../locales/en.json";
@@ -1609,4 +1610,42 @@ test("two runs' times are each run's own, start to exit, as its head says it; on
   expect(again).toContain("2.90");
   expect(again).toContain("from the first request");
   expect(again.includes("4.21")).toBe(false);
+});
+
+test("what floats is of the system's material: glass alone from macOS 26, a blur under a thin fill before it, solid elsewhere", async () => {
+  const alpha = (c?: string | null) => (c ? parseInt(c.slice(7, 9), 16) / 255 : 0);
+  for (const colorScheme of ["light", "dark"] as const) {
+    // macOS 26: nothing painted over the glass, and a tint the material shows through, in the appearance's own colour
+    const now = materialOf("macos", "26.1", colorScheme);
+    expect(now.fill).toBe("bg-transparent");
+    expect(now.style.glassEffect).toBe("regular");
+    const tint = await open("./fixtures/material.tsx", { ...desktop, colorScheme });
+    const drawn = tint.viewStyle("id:tint")!.backgroundColor!;
+    expect(alpha(drawn) > 0.5 && alpha(drawn) <= 0.8).toBe(true);
+    expect(parseInt(drawn.slice(1, 3), 16) > 128).toBe(colorScheme === "light");
+    tint.dispose();
+    // before it no glass is drawn: a blur, and a fill it shows through; elsewhere neither
+    const before = materialOf("macos", "15.4", colorScheme);
+    expect(before.style.glassEffect).toBe(undefined);
+    expect(!!before.style.backdropFilter).toBe(true);
+    for (const os of ["linux", "windows"]) expect(materialOf(os, "11", colorScheme)).toEqual({ fill: "bg-popover", style: {} });
+
+    // as drawn (headless is a macOS before 26): the palette, with its hairline
+    const app = await open("../App.tsx", { ...desktop, width: 960, colorScheme });
+    await openExample(app);
+    await app.waitFor("id:run-summary", { timeout: 10000 });
+    await app.keyboard.press("mod+k");
+    await app.waitFor("id:palette-dialog");
+    const palette = app.viewStyle("id:palette-dialog")!;
+    expect(alpha(palette.backgroundColor) > 0.5 && alpha(palette.backgroundColor) <= 0.8).toBe(true);
+    expect((palette.borderWidths ?? []).every((w) => w > 0)).toBe(true);
+    expect((palette.borderWidths ?? []).length).toBe(4);
+    await app.keyboard.press("escape");
+    await app.waitFor("id:palette-dialog", { state: "gone" });
+    // a side panel, tall and full of content, is solid
+    await app.press("text:manifest 3 written");
+    await app.waitFor("id:operation-detail");
+    expect(alpha(app.viewStyle("role:dialog[Operation]")?.backgroundColor)).toBe(1);
+    app.dispose();
+  }
 });

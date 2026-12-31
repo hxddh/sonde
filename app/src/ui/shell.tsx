@@ -14,7 +14,8 @@ import { type Area, area, shellWidth, endpoint, endpoints, go, newRun, openRun, 
 import type { RunInfo } from "../types";
 import { Icon, type IconName } from "./icon";
 import { scrubCommand } from "./runview";
-import { BREAK, Button, CONTROL, infoAlert, DOT, FOCUS, glass, ICON, IconButton, Kbd, material, Notice, POPUP, POPUP_MOTION, popupMenu, PRESS, ROWS, Tip, TitleRow, TONE, WIDTH, SURFACE, TEXT } from "./kit";
+import { BREAK, Button, CONTROL, infoAlert, DOT, FOCUS, ICON, IconButton, Kbd, material, Notice, POPUP, POPUP_MOTION, popupMenu, PRESS, ROWS, Tip, TitleRow, TONE, WIDTH, SURFACE, TEXT } from "./kit";
+import { glass } from "./material";
 import { ActivityButton, activityOpen, runningJobs } from "./activity";
 import { runName } from "./manage";
 import { paletteOpen } from "./palette";
@@ -206,7 +207,7 @@ export function EndpointSwitcher(props: { class?: string }) {
       }}
       offset={4}
       popupClass={`${SURFACE.switcherPopup} ${POPUP} ${POPUP_MOTION.class}`}
-      popupStyle={glass}
+      popupStyle={glass()}
       popupStartingClass={POPUP_MOTION.starting}
       popupEndingClass={POPUP_MOTION.ending}
       itemClass={`group ${ROWS.popup}`}

@@ -269,6 +269,14 @@ Within a major:
     writers apart.
   - `why.publishing` is there for a run that committed to a table, with `tables`; those tables' files are no longer among its `steps`.
   - `format` can be `Icechunk` or `DuckLake`; steps on them were of no format.
+- **55.0**:
+  - `format` can be `restic`, `kopia`, `Litestream`, `ClickHouse`, `DVC` or `MLflow`; their requests were steps of no format, or none.
+  - Findings of what such a tool does inside itself have `mend.who` `library` (or `setting`, where it has one), no `fix` and no saving; their
+    `level` is `info`. `premises` says nothing of their own files.
+  - `savesMs`, and every time after a fix, never takes from the time before a run's first request or after its last: they are less for a program
+    that works long before or after its requests.
+  - A trial whose run names what it writes anew (by chance, or by content) and so cannot be compared is `unclear`, where it was `broke`.
+  - Where a request came from a program of another runtime than the line that seemed to send it, the line is `(not named: <client>)`.
 
 A major is released when something here has to break, and not otherwise held back or saved up: what breaks is said
 above.

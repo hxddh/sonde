@@ -270,8 +270,9 @@ Sizes (`CONTROL`, `ROW`, `FORM`):
 - **Three shadows** (`SHADOW`, `nsh.json` `tailwind.shadow`): `control` (a segment, a switch's thumb), `popup`,
   `modal` (dialogs, side panels).
 - **Popups** (menus, selects, the endpoint switcher, a figure's preview, tooltips, toasts): `POPUP` — the popover
-  surface, one border, one radius, one shadow, and glass on macOS; they come in with `POPUP_MOTION`.
-- **Side panels** (Activity, a narrow window's inspector): `SidePanel`
+  surface, one border, one radius, one shadow, and on macOS the material of `ui/material.ts` (nothing is painted over
+  glass; a blur's fill is 0.72); they come in with `POPUP_MOTION`.
+- **Side panels** (Activity, a narrow window's inspector), solid: `SidePanel`
   in three widths (narrow 420, default 600, wide 760) with a `PanelHeader`; they start
   below the title bar and close with Escape, the scrim or Close. The endpoint form is a
   card in place over the list, which stays under it (a sheet in the Settings window

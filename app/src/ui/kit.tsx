@@ -6,6 +6,7 @@ import { lang, t } from "../i18n";
 import { count, separators } from "../format";
 import { currentWindow, isAvailable, Menu, type MenuItem as MenuItemSpec } from "nsh/desktop";
 import { Icon, type IconName, iconSvg, type Tint } from "./icon";
+import { FLOATING, glass } from "./material";
 
 /** Figures as text, for a screen reader (a chart's table reads row by row, its picture not at all). */
 export const textual = () => screenReaderEnabled();
@@ -221,19 +222,12 @@ export const EMPHASIS = "font-bold";
 export const ROW = { table: 30, dense: 26, twoLine: 44 } as const;
 export const rowHeight = (points: number) => Math.round(points * Math.max(1, fontScale()));
 
-/** Floating surfaces (the palette, sheets, cards on hover, menus): on macOS a
- * material over what is behind them (Liquid Glass on macOS 26, a blur
- * before) on a translucent fill; elsewhere, where a backdrop blur is not
- * drawn everywhere, the fill stays opaque so nothing shows through. */
+/** Where the system draws a material under what floats (material.ts): macOS. */
 export const material = platform.os === "macos";
-export const glass = material ? { backdropFilter: "blur(24px) saturate(1.5)", glassEffect: "regular" as const } : {};
-/** The fill of a floating surface: the translucent class where a material
- * is drawn behind it, the opaque one elsewhere. */
-export const fill = (translucent: string, opaque: string) => (material ? translucent : opaque);
 
 /** The one treatment of every anchored popup — menus, selects, the endpoint
  * switcher, cards on hover — so they do not drift apart. */
-export const POPUP = `rounded-(--radius-card) border border-border ${fill("bg-popover/90", "bg-popover")} p-1 ${SHADOW.popup}`;
+export const POPUP = `rounded-(--radius-card) border border-border ${FLOATING} p-1 ${SHADOW.popup}`;
 /** How every popup comes and goes (a select's list, the endpoint switcher, a
  * figure's preview, a date picker): from just above its trigger, a little
  * small and clear, settling in on the spring; it leaves by fading. Give
@@ -251,7 +245,7 @@ export const TOAST_MOTION = GLIDE;
 export const SCRIM = "bg-scrim";
 /** The palette's: on macOS in light, under half of it (a glass panel over the window, as the system's own search
  * floats, needs little to stand apart); the modal scrim elsewhere. */
-export const PALETTE_SCRIM = fill("bg-scrim/45 dark:bg-scrim", SCRIM);
+export const PALETTE_SCRIM = material ? "bg-scrim/45 dark:bg-scrim" : SCRIM;
 /** Where the keyboard is: one ring on every control that takes focus, shown
  * for focus the keyboard moved (Native Shell's `focus-visible:`), never after
  * a click. A text field shows it whenever it has focus, as a browser's does. */
@@ -482,8 +476,9 @@ export function SidePanel(props: { open: boolean; onClose: () => void; /** its t
         const r = props.returnFocus?.();
         if (r) setAccessibilityFocus(r);
       }}
-      popupClass={`${PANEL[props.size ?? "default"]} border-l border-t border-border ${fill("bg-background/90", "bg-background")} ${SHADOW.modal}`}
-      popupStyle={{ marginTop: TITLE_BAR, ...glass }}
+      popupClass={`${PANEL[props.size ?? "default"]} border-l border-t border-border bg-background ${SHADOW.modal}`}
+      // (a tall panel of content is solid: glass is for what floats briefly over it)
+      popupStyle={{ marginTop: TITLE_BAR }}
       backdropClass={SCRIM}
     >
       {props.children}
@@ -541,8 +536,8 @@ export function Tip(props: { text: string; shortcut?: string; /** beside its tri
   return (
     <Tooltip
       placement={props.placement ?? "bottom"}
-      class={`max-w-80 flex-row items-center gap-2 rounded-(--radius-sm) border border-border ${fill("bg-popover/95", "bg-popover")} px-2 py-1 ${SHADOW.popup} ${TRANSITION}`}
-      style={glass}
+      class={`max-w-80 flex-row items-center gap-2 rounded-(--radius-sm) border border-border ${FLOATING} px-2 py-1 ${SHADOW.popup} ${TRANSITION}`}
+      style={glass()}
       startingClass="opacity-0"
       endingClass="opacity-0"
     >
@@ -996,7 +991,7 @@ export function Figure(props: { value: string; label: string; /** `client`: fail
       }
       // (its entrance runs on the popup's own transition: without one, the starting look was a jump)
       popupClass={`w-[300px] gap-2 ${POPUP} p-3 ${POPUP_MOTION.class}`}
-      popupStyle={glass}
+      popupStyle={glass()}
       popupStartingClass={POPUP_MOTION.starting}
       popupEndingClass={POPUP_MOTION.ending}
     >
@@ -1019,7 +1014,7 @@ export function HowTitle(props: { title: string; how: string; text?: string; tes
         </BaseButton>
       }
       popupClass={`max-w-96 ${POPUP} p-3 ${POPUP_MOTION.class}`}
-      popupStyle={glass}
+      popupStyle={glass()}
       popupStartingClass={POPUP_MOTION.starting}
       popupEndingClass={POPUP_MOTION.ending}
     >
@@ -1440,7 +1435,7 @@ export function Choice(props: { label?: string; value: string | null; items: { v
         // below its trigger (Linux, Windows): a gap, as every other popup has
         offset={4}
         popupClass={`${POPUP} ${POPUP_MOTION.class}`}
-        popupStyle={glass}
+        popupStyle={glass()}
         popupStartingClass={POPUP_MOTION.starting}
         popupEndingClass={POPUP_MOTION.ending}
         itemClass={`${ROWS.popup} text-body text-popover-foreground selected:font-bold`}
