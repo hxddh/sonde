@@ -959,6 +959,24 @@ impl Baseline {
                 worst = Some((rank, format!("{}/{}", k.0, k.1), by));
             }
         };
+        // (a kind neither has but by a name given by chance is the same kind
+        // under another name: what one lacks and the other has more of is
+        // taken for it, 55.0)
+        let mut same: BTreeMap<&(String, String), usize> = BTreeMap::new();
+        for (k, there) in theirs.iter().filter(|(k, _)| !self.kinds.contains_key(*k)) {
+            let mut n = there.len();
+            for (g, kind) in self.kinds.iter().filter(|(g, _)| {
+                g.0 == k.0
+                    && !theirs.contains_key(*g)
+                    && crate::profile::alike_by_chance(&g.1, &k.1)
+            }) {
+                let taken = same.entry(g).or_default();
+                let pair = n.min(kind.most - *taken);
+                *taken += pair;
+                n -= pair;
+            }
+            *same.entry(k).or_default() += there.len() - n;
+        }
         for k in self
             .kinds
             .keys()
@@ -974,8 +992,9 @@ impl Baseline {
             };
             let kind = self.kinds.get(k).unwrap_or(&blank);
             let n = there.len();
-            let missing = kind.least.saturating_sub(n);
-            let more = n.saturating_sub(kind.most);
+            let renamed = same.get(k).copied().unwrap_or(0);
+            let missing = kind.least.saturating_sub(n + renamed);
+            let more = n.saturating_sub(kind.most + if kind.most == 0 { renamed } else { 0 });
             if missing > 0 {
                 w.missing += missing;
                 note(0, k, None);
@@ -1026,11 +1045,10 @@ impl Baseline {
     }
 }
 
-/// A key without its run's name and what changes from run to run. An id is
-/// read as a number is: one of ten hex digits is all digits now and then,
-/// and would be another kind of object.
+/// A key without its run's name and what changes from run to run
+/// ([`crate::profile::stable_name`]).
 fn stable_key(key: &str, names: &[&str]) -> String {
-    crate::profile::stable(&crate::left::trial_names(key, names)).replace("{id}", "{n}")
+    crate::profile::stable_name(&crate::left::trial_names(key, names))
 }
 
 /// The table a key is a commit of (its root, with the last slash) and the

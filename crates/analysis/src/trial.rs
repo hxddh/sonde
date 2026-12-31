@@ -1577,8 +1577,13 @@ pub fn judge(
     // sonde's doing: what the program made of it is the races' to judge)
     let absent = crate::left::left_where(run, &names, left_made)
         .against(&crate::left::left(clean, &names))
-        .filter(|d| d.absent > 0)
-        .map(|d| (d.absent, d.an_absent.unwrap_or_default()));
+        .filter(|d| d.absent > 0);
+    // (of those, the ones with another of their make in their place: a name
+    // given by chance, and not known to be the same)
+    let renamed = absent.as_ref().map_or(0, |d| d.renamed);
+    let absent = absent
+        .filter(|d| d.absent > d.renamed)
+        .map(|d| (d.absent - d.renamed, d.an_absent.unwrap_or_default()));
 
     let mut all: Vec<f64> = waits.iter().map(|(_, w)| *w).collect();
     all.sort_by(|a, b| a.total_cmp(b));
@@ -2002,6 +2007,9 @@ pub fn judge(
         args.push(("was", if *n == 1 { "was" } else { "were" }.to_string()));
         args.push(("key", key.clone()));
         why.push(vec![Said::new("trial.why.absent", &args)]);
+    } else if renamed > 0 && standing == Standing::Survived && exit == clean_exit {
+        standing.raise(Standing::Unclear);
+        why.push(said("trial.why.renamed", renamed));
     }
     if stale > 0 && unused == stale && faults == 0 && standing == Standing::Survived {
         // a listing nothing after it turned on: no reading of it to judge
@@ -2105,7 +2113,7 @@ pub fn judge(
         | "trial.why.lateShown"
         | "trial.why.passed" => at_stale,
         "trial.why.lost" | "trial.why.writes" => at_write,
-        "trial.why.absent" => at_write.or(at_read),
+        "trial.why.absent" | "trial.why.renamed" => at_write.or(at_read),
         "trial.why.taken" | "trial.why.holes" => at_cut,
         "trial.why.orphans"
         | "trial.why.blind"
@@ -3645,6 +3653,30 @@ mod tests {
         ];
         let t = judge(&slowdown(), &clean, 0, &run, 0);
         assert_eq!(t.standing, Standing::Survived, "{}", t.line());
+        // files named by their hash, or by chance, spread over folders: the
+        // same however named, and one never written is still said (55.0)
+        let (a, b) = ("ab12".repeat(16), "0c9f".repeat(16));
+        let of = |h: &str| put(1, 0, &format!("r/data/{}/{h}", &h[..2]), 200);
+        let clean = vec![of(&a), get(3, 20, "x", 200)];
+        let read = || {
+            [
+                fault(get(3, 20, "x", 503), "slowdown"),
+                get(4, 300, "x", 200),
+            ]
+        };
+        let run: Vec<_> = [of(&b)].into_iter().chain(read()).collect();
+        let t = judge(&slowdown(), &clean, 0, &run, 0);
+        assert_eq!(t.standing, Standing::Survived, "{}", t.line());
+        let t = judge(&slowdown(), &clean, 0, &read(), 0);
+        assert_eq!(t.standing, Standing::Broke, "{}", t.line());
+        // … a name that may be chance's and may be not: not known
+        let clean = vec![put(1, 0, "o/tmpk3j9xab.csv", 200), get(3, 20, "x", 200)];
+        let run: Vec<_> = [put(1, 0, "o/tmpq0f2zcd.csv", 200)]
+            .into_iter()
+            .chain(read())
+            .collect();
+        let t = judge(&slowdown(), &clean, 0, &run, 0);
+        assert_eq!(t.standing, Standing::Unclear, "{}", t.line());
         // written under the run's own name, and again after a fault: there
         let clean = vec![put(1, 0, "t-clean/out", 200)];
         let run = vec![

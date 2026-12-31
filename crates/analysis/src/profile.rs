@@ -3152,6 +3152,113 @@ fn id_word(w: &str) -> bool {
     mixed && ((w.len() >= 6 && hex) || w.len() >= 20)
 }
 
+/// Whether a word is letters (and digits) no one chose: none of a language's
+/// has four consonants in a row for long, or digits among its letters. Of
+/// eight or more.
+pub fn by_chance(w: &str) -> bool {
+    if w.len() < 8 || !w.bytes().all(|c| c.is_ascii_alphanumeric()) {
+        return false;
+    }
+    let digits = |c: u8| c.is_ascii_digit();
+    let within = w.trim_matches(|c: char| c.is_ascii_digit());
+    let (mut run, mut most) = (0, 0);
+    for c in w.bytes() {
+        let vowel = matches!(
+            c.to_ascii_lowercase(),
+            b'a' | b'e' | b'i' | b'o' | b'u' | b'y'
+        );
+        run = if vowel || digits(c) { 0 } else { run + 1 };
+        most = most.max(run);
+    }
+    within.bytes().any(digits) || most >= 4
+}
+
+/// A key as what two runs of one program leave is held against each other:
+/// [`stable`], an id read as a number is (one of ten hex digits is all digits
+/// now and then), and with names given by chance or by content read as such
+/// where only the layout tells (55.0): a word of sixteen or more letters by
+/// chance (ClickHouse's), and the short folder such a name or a hash is spread
+/// over (`data/ab/abcd…` of restic, `ab/cdef…` of DVC and git, `kvr/tjpb…`).
+pub fn stable_name(s: &str) -> String {
+    let long = |w: &str| {
+        let all = |f: fn(&u8) -> bool| w.as_bytes().iter().all(f);
+        (w.len() >= 16 && all(u8::is_ascii_hexdigit))
+            || (w.len() >= 16
+                && (all(u8::is_ascii_lowercase) || all(u8::is_ascii_uppercase))
+                && by_chance(w))
+    };
+    let stem = |seg: &str| seg.split('.').next().is_some_and(long);
+    let segs: Vec<&str> = s.split('/').collect();
+    if !segs.iter().any(|w| stem(w)) {
+        return stable(s).replace("{id}", "{n}");
+    }
+    let mut out: Vec<String> = Vec::with_capacity(segs.len());
+    for (i, seg) in segs.iter().enumerate() {
+        let next = segs.get(i + 1).filter(|n| stem(n));
+        let spread = next.is_some_and(|n| {
+            let hex = |w: &str| w.bytes().all(|c| c.is_ascii_hexdigit());
+            let name = n.split('.').next().unwrap_or(n);
+            match seg.len() {
+                2 | 4 => hex(seg) && hex(name),
+                3 => {
+                    seg.bytes().all(|c| c.is_ascii_lowercase())
+                        && (name.starts_with(seg)
+                            || (name.len() == 29 && name.bytes().all(|c| c.is_ascii_lowercase())))
+                }
+                1 => hex(seg) && name.starts_with(seg),
+                _ => false,
+            }
+        });
+        out.push(match (spread, stem(seg)) {
+            (true, _) => "{n}".into(),
+            (_, true) => match seg.split_once('.') {
+                Some((_, ext)) => format!("{{n}}.{}", stable(ext)),
+                None => "{n}".into(),
+            },
+            // (a date is over several folders, and none is here)
+            _ => stable(seg).replace("{id}", "{n}"),
+        });
+    }
+    out.join("/")
+}
+
+/// Whether `a` and `b` are names of one make that only chance tells apart:
+/// as many folders, the same but where both are by chance, and one short
+/// folder such a name is spread over. Two outputs of names someone chose
+/// (`raw/x.csv`, `bad/x.csv`) are not.
+pub fn alike_by_chance(a: &str, b: &str) -> bool {
+    let (a, b): (Vec<&str>, Vec<&str>) = (a.split('/').collect(), b.split('/').collect());
+    if a.len() != b.len() {
+        return false;
+    }
+    fn halves(s: &str) -> (&str, &str) {
+        s.split_once('.').map_or((s, ""), |(n, e)| (n, e))
+    }
+    let chance = |s: &str| {
+        let whole: String = s.chars().filter(|c| !matches!(c, '-' | '_')).collect();
+        by_chance(&whole)
+    };
+    let mut some = false;
+    for (i, (x, y)) in a.iter().zip(&b).enumerate() {
+        if x == y {
+            continue;
+        }
+        let ((x, ex), (y, ey)) = (halves(x), halves(y));
+        if ex != ey || x.len() != y.len() {
+            return false;
+        }
+        if chance(x) && chance(y) {
+            some = true;
+            continue;
+        }
+        let under = |s: &[&str]| s.get(i + 1).is_some_and(|n| chance(halves(n).0));
+        if !(x.len() <= 4 && under(&a) && under(&b)) {
+            return false;
+        }
+    }
+    some
+}
+
 /// Where `s` holds what changes from run to run as [`stable`] reads it: each
 /// UUID, date and id (not a plain number), as byte ranges. A name read in a
 /// key is never one inside them ([`crate::left::trial_names`]).
@@ -3888,7 +3995,7 @@ pub fn compare_runs(a: &Run, b: &Run) -> RunChange {
         left: b.left.against(&a.left).map(|d| LeftChange {
             fewer: d.missing,
             more: d.extra,
-            absent: d.absent,
+            absent: d.absent - d.renamed,
             lost: d.lost,
             key: d.an_absent.or(d.a_missing).or(d.an_extra),
         }),
@@ -3900,6 +4007,43 @@ pub fn compare_runs(a: &Run, b: &Run) -> RunChange {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_given_by_chance_or_by_content_reads_as_one_wherever_it_is_spread() {
+        let hash = "5e1f0c9d7ab34c21888f0aa3d2c1b0f95e1f0c9d7ab34c21888f0aa3d2c1b0f9";
+        for (key, said) in [
+            (format!("restic/data/5e/{hash}"), "restic/data/{n}/{n}"),
+            (format!("restic/data/ab/ab{hash}"), "restic/data/{n}/{n}"),
+            (
+                format!("files/md5/ad/{}.dir", &hash[2..32]),
+                "files/md{n}/{n}/{n}.dir",
+            ),
+            ("ch/cae/vbkvsvjiilmpwflrlamvvedahqhvp".into(), "ch/{n}/{n}"),
+            // what someone chose stays: a word, a short folder over it, a hash's own
+            (
+                "raw/customertransactions/a.csv".into(),
+                "raw/customertransactions/a.csv",
+            ),
+            (format!("raw/{hash}"), "raw/{n}"),
+            (format!("good/{hash}"), "good/{n}"),
+            (
+                "out/2026-11-13/part-0.json".into(),
+                "out/{date}/part-{n}.json",
+            ),
+        ] {
+            assert_eq!(stable_name(&key), said, "{key}");
+        }
+        for (a, b, alike) in [
+            ("t/tmpk3j9x_ab", "t/tmpq0f2z_cd", true),
+            ("t/kx/tmpk3j9xab.bin", "t/qq/tmpq0f2zcd.bin", true),
+            ("raw/x.csv", "bad/x.csv", false),
+            ("out/orders.csv", "out/errors.csv", false),
+            ("out/tmpk3j9xab.csv", "out/tmpq0f2zcd.json", false),
+            ("good/tmpk3j9xab", "okay2/tmpq0f2zcd", false),
+        ] {
+            assert_eq!(alike_by_chance(a, b), alike, "{a} {b}");
+        }
+    }
 
     #[test]
     fn a_newer_sdk_that_sends_a_checksum_is_said_once_and_no_other_header_counts() {
