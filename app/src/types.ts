@@ -1091,6 +1091,8 @@ export interface RunChange {
   /** The later run's time run again to confirm it, where it was (`run --verdict`). */
   againMs?: number;
   waitingMs: [number, number];
+  /** false: either run's times are to the second, and `waitingMs` says nothing. */
+  waitingKnown?: boolean;
   errors: [number, number];
   cost: [number, number];
   currency: string;

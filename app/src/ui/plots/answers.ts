@@ -4,7 +4,7 @@
 
 import { bytes, change, cost, count, duration, moment, percent, rate } from "../../format";
 import { t } from "../../i18n";
-import { concurrencySaid, FEW, sizeLabel, transportSaid } from "../../signals";
+import { concurrencySaid, FEW, requestRate, sizeLabel, transportSaid } from "../../signals";
 import type { Profile, RunChange, Signals } from "../../types";
 import { groupName, sliceAt, slotMs } from "./system";
 
@@ -21,8 +21,8 @@ export const fewMark = few;
 export const requestsIn = (p: Profile) => p.rate.reduce((n, b) => n + requests(b), 0);
 
 /** The busiest slice's requests as a rate, with its unit: "15 in 5 ms" in slices under a second, "120/s" from
- * slices of a second up (a count of a slice whose length is not said is no rate). */
-export const slicePeak = (n: number, binMs: number) => (binMs >= 1000 ? t("shape.peakRate", { n: rate((n * 1000) / binMs) }) : t("shape.peakIn", { n: count(n), t: duration(binMs) }));
+ * slices of a second up, by `of`'s unit (a count of a slice whose length is not said is no rate). */
+export const slicePeak = (n: number, binMs: number, of = n) => (binMs >= 1000 ? requestRate((n * 1000) / binMs, (of * 1000) / binMs) : t("shape.peakIn", { n: count(n), t: duration(binMs) }));
 
 /** Whether any request began in slices `a` to `b`: a stretch of none is no stretch to reckon. */
 export const began = (p: Profile, a: number, b: number) => p.rate.slice(a, b + 1).some((x) => requests(x) > 0);

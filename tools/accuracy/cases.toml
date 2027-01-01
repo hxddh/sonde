@@ -627,3 +627,17 @@ finds = ["~obs.serial"]
 
 [a-page-of-one-after-another]
 finds = ["obs.pages", "~obs.serial"]
+
+# ---- what failed, and was it said (56.0)
+
+[copies-that-failed-and-were-only-printed]
+finds = ["obs.failed", "~obs.small", "~obs.serial"]
+
+[copies-that-failed-and-ended-the-run]
+finds = ["~obs.small", "~obs.serial"]
+
+[written-elsewhere-where-the-first-refused]
+finds = ["~obs.serial"]
+
+[a-flag-looked-at-while-it-waits]
+finds = []

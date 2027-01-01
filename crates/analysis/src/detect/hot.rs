@@ -278,7 +278,7 @@ fn polls<'a, 'b>(
     }
     // (of a log's session, what it did between is not all known: a web
     // server's reads, one a page view)
-    if super::when::of_a_log(ctx.records) {
+    if ctx.log {
         return false;
     }
     let Some(all) = ids
@@ -348,7 +348,8 @@ fn told_of(mut o: Observation, told: Vec<Phrase>) -> Observation {
 /// all that its senders sent.
 fn since_when(ctx: &Ctx, ids: &[u64]) -> Option<(i64, f64)> {
     use sonde_proxy::callers::role_of;
-    if ctx.any || !super::when::of_a_log(ctx.records) {
+    // (fewer have no beginning: `began`)
+    if ctx.any || !ctx.log || ids.len() < 20 {
         return None;
     }
     let roles: HashSet<&str> = (ids.iter())

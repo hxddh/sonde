@@ -30,7 +30,8 @@ const pair = (a: string, b: string) => (a === b ? a : `${a} → ${b}`);
 
 /** What else moved, each "before → after": the waiting on the store, errors (where either run had any), the cost. */
 export function restSaid(c: RunChange): string {
-  const parts = [`${t("compare.waiting")} ${pair(duration(c.waitingMs[0]), duration(c.waitingMs[1]))}`];
+  // (of a log timed to the second the waiting is not known)
+  const parts = c.waitingKnown === false ? [] : [`${t("compare.waiting")} ${pair(duration(c.waitingMs[0]), duration(c.waitingMs[1]))}`];
   if (c.errors[0] || c.errors[1]) parts.push(`${t("signal.errors")} ${pair(count(c.errors[0]), count(c.errors[1]))}`);
   parts.push(`${t("compare.cost")} ${pair(cost(c.cost[0], c.currency), cost(c.cost[1], c.currency))}`);
   return parts.join(" · ");

@@ -2,6 +2,54 @@
 
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org).
 
+## [56.0.0] - 2027-01-01
+
+What failed, and what changed, is said: by whom, where, and since when.
+
+### Added
+
+- **A failure that happened is a finding** (`obs.failed`): writes refused for good and never made good, reads never answered, while the program went
+  on. It names the line, since when, and whether it came back. A lost lock race or a look for what need not be there is none.
+- **A production log says who changed, and since when**: requests to one folder that got slower, size for size (`obs.slower`), failures, throttling and
+  uploads left open, each with its service, its folder and its moment. Two logs side by side say who stopped, began, fails or slowed (`since.change.senders`).
+- The latency chart draws the folder that slowed, and marks from when until when.
+- The accuracy figures have two new sets: twenty programs that swallow failures and twelve days of production logs.
+
+### Changed
+
+- **Breaking: `check` fails on a write or read that failed for good**, and one more of them makes a run worse. [What moves in the JSON](docs/contract.md).
+- **Breaking: reading again is three things**: needless, a look for a change, or one copy a process. Only the first is told to read once; a saving
+  counts what is left when each process keeps its own copy, for a minute where the program lives longer.
+- **Breaking: a log or trace of several services has no limit, critical path or time to save**: no one program's time is in it. Requests and money stay.
+- A run with failed requests never reads just *no finding*, and no advice speeds up what failed.
+- A log's charts and moments go by its own clock (UTC), and what its whole seconds cannot tell is not drawn.
+- Newer AWS SDKs for Go, Java and JavaScript, boto3 and numpy in what sonde is checked with.
+
+### Fixed
+
+- Of an imported log: an upload carried over from the log before no longer stretches its span and halves its cost a month; `check` holds no waiting that `show`
+  says is unknown; a role's sessions are one caller, by its name.
+- In the app, a log source's imports have their History, where two days are compared; a rate under one a second is said a minute or an hour, not `0.0/s`.
+- A log no longer advises packing small objects that are read one at a time, as they are asked for.
+
+### 中文
+
+哪里失败了、哪里变了，都说出来：是谁、在哪、从什么时候开始。
+
+- 新增**真实发生的失败成为发现**（`obs.failed`）：程序继续往下走，但写入被彻底拒绝且没有补上，或读取始终没有得到回答。会指出是哪一行、从何时起、后来是否恢复。抢锁失败、查看本来就可以不存在的对象，都不算。
+- 新增**线上日志说清谁变了、从何时起**：某个文件夹的同等大小请求变慢（`obs.slower`）、失败、限流、没有完成的上传，都写明服务、文件夹和时间。两份日志并排比较时，说明谁停了、谁新来、谁在失败、谁变慢（`since.change.senders`）。
+- 新增：延迟图画出变慢的那个文件夹，并标出起止时间。
+- 新增：准确率页面多了两组评测：二十个吞掉失败的程序，十二天的线上日志。
+- **不兼容变更：写入或读取彻底失败时 `check` 不通过**，多一个这样的失败，这次运行就算变差。[JSON 的变化](docs/contract.md)。
+- **不兼容变更：重复读取分成三种**：不必要的、在等变化的、每个进程各读一份的。只有第一种建议只读一次；可节省的量按每个进程保留自己的一份来算，长时间运行的程序每份保留一分钟。
+- **不兼容变更：来自多个服务的日志或追踪，不再给出瓶颈、关键路径和可节省的时间**，因为那不是任何一个程序的时间。请求数和费用照常给出。
+- 变更：有请求失败时，不会只说「没有发现」，也不会建议给失败的请求提速。
+- 变更：日志的图表和时间按日志自己的时钟（UTC）显示；整秒时间推不出来的内容不再画。
+- 变更：检查 sonde 所用的 Go、Java、JavaScript 版 AWS SDK，以及 boto3、numpy 更新到新版本。
+- 修复导入日志的数字：上一份日志带过来的上传不再拉长时间跨度、把每月费用算成一半；`show` 说不知道的等待时间，`check` 不再拿来判断；同一角色的多个会话算作一个调用方，并显示角色名。
+- 修复：应用里，同一日志来源的多次导入有了「历史」页，可以比较两天；每秒不到一次的速率按每分钟或每小时显示，不再是 `0.0/秒`。
+- 修复：日志里按需逐个读取的小对象，不再建议合并。
+
 ## [55.0.0] - 2026-12-31
 
 Software others wrote, told right: whose request it was, what it was for, and what you can do about it.

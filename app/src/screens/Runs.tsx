@@ -541,7 +541,7 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
 
   const v0 = () => view();
   // a run of a program has runs (a trial is no run of its own: its verdict is on the run it is a trial of)
-  const hasRuns = () => ranCommand(v0()?.header.command) && !v0()?.trial;
+  const hasRuns = () => (ranCommand(v0()?.header.command) || !!since()?.previous) && !v0()?.trial;
   // the four tabs are there for every run, whatever it holds: one with nothing to show is
   // dimmed and says why, it does not go (and the others do not move)
   const panes = () => [

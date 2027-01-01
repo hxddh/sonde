@@ -643,7 +643,7 @@ pub(super) enum Says {
 fn nothing(a: &Analysis, header: &RunHeader) -> String {
     let n = |n: usize, one: &str| output::count(n, one);
     let mut wrong = Vec::new();
-    let gave_up = a.signals.errors.gave_up as usize;
+    let gave_up = a.signals.errors.gave_up;
     if gave_up > 0 {
         wrong.push(format!("{} failed for good", n(gave_up, "request")));
     }

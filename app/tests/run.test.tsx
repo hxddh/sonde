@@ -4,7 +4,7 @@
 import { expect, test } from "nsh/test";
 import { versionMarks } from "../src/ui/plots/objects";
 import { pauseName, sh } from "./shell";
-import { againToItsEnd, live, pressFor, commitsText, copiesText, passedOverText, pathsText, reachUp, throttledText, elsewhereCommand, fileUrl, gridText, importRun, language, openDemo, openExample, desktop, place, reach, runCommand, scrollTo, runText, runView, runAction, runMenu, open, slow, pressable } from "./helpers";
+import { againToItsEnd, live, pressFor, commitsText, copiesText, passedOverText, pathsText, reachUp, throttledText, elsewhereCommand, fileUrl, gridText, importRun, language, logText, openDemo, openExample, desktop, place, reach, runCommand, scrollTo, runText, runView, runAction, runMenu, open, slow, pressable } from "./helpers";
 
 // tests whose programs are POSIX shell's own (gzip, flock, mv; a command shown and scrubbed as sh reads it): skipped,
 // and said so, where Run starts programs in cmd.exe
@@ -849,6 +849,32 @@ function fixable() {
   // (a pause first: the run opens as it starts, before it has anything to compare)
   return sh.seq(sh.pause(1), sh.once(marker, 10, 1, sh.get("README.md")));
 }
+
+test("56: two days of a log: its own clock, the folder that slowed and from when, and who changed since the day before", async () => {
+  const app = await demo();
+  await importRun(app, "log-1.sonde", logText("2026-01-07T00:00:00Z"));
+  await importRun(app, "log-2.sonde", logText("2026-01-08T00:00:00Z", true));
+  // the finding: where, how much, and since when, by the log's clock
+  await app.waitFor("text:/^GetObject under shop\\/prices\\/ took .* times as long from 2026-01-08 05:\\d\\d UTC/", { timeout: slow(10000) });
+  await app.press("id:run-pane-mode-time");
+  await app.waitFor("id:time-pane", { timeout: slow(10000) });
+  // the chart answers with the folder, not with every request's median; no moment is said from the run's start
+  await scrollTo(app, "id:time-pane", "text:/^Yes, in one folder: GetObject shop\\/prices\\/ from 05:\\d\\d UTC, and still at the end/", 300);
+  expect(app.texts().some((t) => /^\+\d/.test(t))).toBe(false);
+  // one or two requests a minute, said so: never "0.0/s"
+  expect(app.texts().some((t) => /: \d+(\.\d)?\/min$/.test(t))).toBe(true);
+  expect(app.texts().some((t) => /\b0\.0\/s/.test(t))).toBe(false);
+  // times to the second tell no requests in flight
+  expect(app.texts().some((t) => /in flight/.test(t))).toBe(false);
+  // against the day before: who stopped, first, and who got slower
+  await app.waitUntil(() => pressable(app, "id:run-pane-mode-runs"), { timeout: slow(20000) });
+  await app.press("id:run-pane-mode-runs");
+  await app.waitFor("id:compare-sender-0", { timeout: slow(20000) });
+  expect(app.shows("text:/^shop-export no longer sends PutObject to shop\\/exports\\/: 72 requests before, none now/")).toBe(true);
+  expect(app.shows("text:/^shop-web: GetObject under shop\\/prices\\/ took /")).toBe(true);
+  // (and no waiting, which times to the second do not tell)
+  expect(app.texts().some((t) => t.startsWith("1,512 → 1,440 requests") && !t.includes("Waiting on the store"))).toBe(true);
+}, 120000);
 
 test("the fix loop: a finding fixed by the next run is said fixed, with what it saved, in its run and compared", async () => {
   const app = await demo();

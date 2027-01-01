@@ -442,6 +442,9 @@ def main():
             wrong.append((LANGS[lang], name, o, known))
             print(f"{lang} {name}: {o}{f' (known: {known})' if known else ''}")
             failed |= not known
+        if off and not case.get("known") and not a.v:
+            # (what sonde said, whole: a wrong answer that comes once in many runs is read here or nowhere)
+            print(got["said"])
         if not off and case.get("known"):
             print(f"{lang} {name}: right now, and cases.toml says it is known as wrong: take `known` out")
             failed = True

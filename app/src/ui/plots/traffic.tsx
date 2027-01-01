@@ -337,7 +337,7 @@ export function RunShape(props: { profile: Profile; slice?: number | null; onSli
           {/* how many: zero and the busiest slice's requests; at the far edge, the most in flight in
               what is shown (the whole run's is the In flight tile's number) */}
           <If when={props.axis && !props.strip}>
-            <ValueAxis peak={top()} say={(v) => slicePeak(v, props.profile.binMs)} />
+            <ValueAxis peak={top()} say={(v) => slicePeak(v, props.profile.binMs, top())} />
             {/* the band's own scale: its top line and how many it is (its words, over the last bars, are the
                 chart's sentence's) */}
             <Grid y={[0]} class={GRID} />

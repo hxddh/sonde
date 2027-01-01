@@ -3665,6 +3665,7 @@ impl Run {
     /// ([`crate::run::compared_ms`]: from its first request), and whether its
     /// store is AWS.
     pub fn of_header(&mut self, header: &crate::run::RunHeader, records: &[Record]) {
+        self.profile.whole_seconds = header.whole_seconds;
         self.program_ms = crate::run::compared_ms(header, records);
         self.whole_ms = header.program_ms;
         self.aws = Some(is_aws(&header.url));
@@ -4034,7 +4035,7 @@ pub fn compare_runs(a: &Run, b: &Run) -> RunChange {
         within_noise: false,
         again_ms: None,
         tolerance: None,
-        waiting_known: true,
+        waiting_known: !pa.whole_seconds && !pb.whole_seconds,
         steps: match a.went.is_empty() || b.went.is_empty() {
             true => Vec::new(),
             false => crate::whole::steps(&a.went, &b.went),

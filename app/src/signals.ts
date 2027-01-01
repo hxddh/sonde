@@ -75,6 +75,13 @@ export function signalsOf(v: Pick<RunView, "signals">): Signals {
 }
 
 /** Bytes a second: "575 KiB/s". */
+/** So many requests a second; fewer than one, a minute or an hour (a quiet log's 120 an hour read "0.0/s"). `of`: the
+ * figure that says which, where several are said in one unit (an axis). */
+export const requestRate = (perSecond: number, of = perSecond): string => {
+  if (!(of > 0 && of < 1)) return t("signal.perSecond", { n: rate(perSecond) });
+  return of * 60 >= 1 ? t("signal.perMinute", { n: rate(perSecond * 60) }) : t("signal.perHour", { n: rate(perSecond * 3600) });
+};
+
 export const bytesRate = (perSecond: number) => `${bytes(perSecond)}/s`;
 
 /** The kinds of failure a run had, most telling first: "1 server · 2 client". */
@@ -114,7 +121,7 @@ export function signalTiles(s: Signals, /** lookups that found nothing (not fail
       id: "rate",
       label: few ? t("signal.requests") : t("signal.rate"),
       // ("9 requests"; of more, the figure alone under "Requests": a tile's name is not squeezed by its figure)
-      value: few ? (some || !s.timed ? t("run.bandRequests", { n: s.rate.requests }) : count(s.rate.requests)) : s.rate.value == null ? none : t("signal.perSecond", { n: rate(s.rate.value) }),
+      value: few ? (some || !s.timed ? t("run.bandRequests", { n: s.rate.requests }) : count(s.rate.requests)) : s.rate.value == null ? none : requestRate(s.rate.value),
       detail: few ? t("signal.inTime", { t: duration(s.wallMs) }) : s.timed ? t("signal.requestsIn", { n: count(s.rate.requests), t: duration(s.wallMs) }) : t("run.bandRequests", { n: s.rate.requests }),
       tone: !few && s.rate.value == null ? "quiet" : "plain",
       series: over(s.rate.series),

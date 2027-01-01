@@ -10,7 +10,7 @@ pub(super) fn unfinished(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) 
         let impact = ctx.requests_of(&unfinished);
         // (a log's, from when: a release that forgot to complete them)
         let began = |r: &&Record| r.kind == "CreateMultipartUpload";
-        let since = match super::when::of_a_log(ctx.records) {
+        let since = match ctx.log {
             true => {
                 let times: Vec<i64> = (unfinished.iter())
                     .flat_map(|i| &ctx.episodes[*i].records)

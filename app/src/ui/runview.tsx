@@ -248,7 +248,7 @@ export function sinceSaid(s: SinceLast): string {
   if (s.allFailed) return t("fix.sinceAllFailed");
   const c = s.change;
   const part = (label: string, a: string, b: string) => `${label} ${pair(a, b)}`;
-  const figures = c ? [part(t("compare.requests"), count(c.requests[0]), count(c.requests[1])), part(t("compare.waiting"), duration(c.waitingMs[0]), duration(c.waitingMs[1])), ...(c.errors[0] !== c.errors[1] ? [part(t("signal.errors"), count(c.errors[0]), count(c.errors[1]))] : [])].join(" · ") : "";
+  const figures = c ? [part(t("compare.requests"), count(c.requests[0]), count(c.requests[1])), ...(c.waitingKnown === false ? [] : [part(t("compare.waiting"), duration(c.waitingMs[0]), duration(c.waitingMs[1]))]), ...(c.errors[0] !== c.errors[1] ? [part(t("signal.errors"), count(c.errors[0]), count(c.errors[1]))] : [])].join(" · ") : "";
   return t("fix.since", { what: [findingsSaid(s.findings), figures].filter(Boolean).join(" · ") });
 }
 

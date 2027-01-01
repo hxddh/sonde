@@ -53,11 +53,12 @@ pub(super) fn slower(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
     let stretch = ((end - start) / STRETCHES).max(STRETCH_US);
     let mut groups: BTreeMap<(&str, &str, &str), Vec<u32>> = BTreeMap::new();
     for (i, r) in records.iter().enumerate() {
-        if matches!(r.status, Some(200..=299)) && r.latency_ms > 0.0 {
-            if let Some((b, folder)) = top(r) {
-                let of = groups.entry((b, folder, r.kind.as_str())).or_default();
-                of.push(i as u32);
-            }
+        if matches!(r.status, Some(200..=299))
+            && r.latency_ms > 0.0
+            && let Some((b, folder)) = top(r)
+        {
+            let of = groups.entry((b, folder, r.kind.as_str())).or_default();
+            of.push(i as u32);
         }
     }
     let mut found: Vec<(usize, Observation)> = Vec::new();

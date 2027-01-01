@@ -50,7 +50,7 @@ pub(super) fn throttled(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
 /// A log's throttling with when it was, and whose and where most of it was
 /// (56.0: a log of four bursts at one job's folder said only how many).
 fn in_a_log(ctx: &Ctx, throttled: &[&Record], mut o: Observation) -> Observation {
-    if !super::when::of_a_log(ctx.records) || throttled.len() < 10 {
+    if !ctx.log || throttled.len() < 10 {
         return o;
     }
     let mut of: HashMap<Option<String>, Vec<&Record>> = HashMap::new();
@@ -67,7 +67,7 @@ fn in_a_log(ctx: &Ctx, throttled: &[&Record], mut o: Observation) -> Observation
     }
     let places = rs.iter().filter_map(|r| super::said::at(r));
     let mut args = vec![
-        ("m", rs.len().to_string()),
+        ("m", sonde_fmt::count(rs.len() as u64)),
         ("who", sonde_proxy::callers::named(&who).to_string()),
         ("prefix", super::said::shared(places)),
     ];

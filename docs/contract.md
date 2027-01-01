@@ -277,6 +277,15 @@ Within a major:
     that works long before or after its requests.
   - A trial whose run names what it writes anew (by chance, or by content) and so cannot be compared is `unclear`, where it was `broke`.
   - Where a request came from a program of another runtime than the line that seemed to send it, the line is `(not named: <client>)`.
+- **56.0**:
+  - Findings: `obs.failed` is a new warning that `check` never knows (`notKnown`), and one more given-up request makes a run `worse`, where it was
+    the `same`. `obs.slower` is new, of logs.
+  - `obs.hot` is no longer said of a program that waits between its looks, and saves less where several processes read, or over more than a minute.
+  - Of a log or trace of several services, `limit.why` can be `several` (it named a limit); `savesMs` is 0, and `why` has no `whole`,
+    `critical`, `order`, `origins`, `paths` nor `lineage`.
+  - Of a log timed to the second, `check` holds no waiting: `show` says it is not known.
+  - A caller of an imported log is its role (`…:assumed-role/NAME`), not each session of it.
+  - `since.change.senders` is new, of two imports.
 
 A major is released when something here has to break, and not otherwise held back or saved up: what breaks is said
 above.

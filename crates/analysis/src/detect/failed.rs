@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use super::said::{At, at, place, shared};
+use super::said::{At, at, shared};
 use super::when::{clock, of_a_log};
 use super::*;
 use crate::profile::{end_us, start_us};
@@ -262,6 +262,22 @@ pub(super) fn failed(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
             false => g.keys.extend(at(r).or(Some(about(r)))),
         }
     }
+    // all that each of those asked, of the same kind (one look at the records,
+    // however many groups there are)
+    let mut all: HashMap<(bool, Option<String>, &str), Vec<u32>> = (groups.keys())
+        .map(|(read, by, bucket, _)| ((*read, by.clone(), *bucket), Vec::new()))
+        .collect();
+    let of_these: HashSet<(bool, &str)> = groups.keys().map(|g| (g.0, g.2)).collect();
+    for (i, r) in records.iter().enumerate() {
+        let bucket = about(r).0;
+        if of_these.contains(&(reads(r), bucket))
+            && of_kind(r)
+            && !sondes_fault(r)
+            && let Some(ids) = all.get_mut(&(reads(r), who(r), bucket))
+        {
+            ids.push(i as u32);
+        }
+    }
     for ((read, by, bucket, why), mut g) in groups {
         // (a log's throttling is `obs.throttled`'s, of every sender; a
         // request with no sender is a stranger's)
@@ -270,17 +286,10 @@ pub(super) fn failed(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
         }
         let prefix = shared(g.keys.iter().copied());
         // what of the same it asked there in all
-        let mut asked: Vec<u32> = (0..records.len() as u32)
-            .filter(|i| {
-                let r = &records[*i as usize];
-                let (b, k) = about(r);
-                b == bucket
-                    && of_kind(r)
-                    && reads(r) == read
-                    && !sondes_fault(r)
-                    && place((b, k)).starts_with(prefix.trim_end_matches('/'))
-                    && who(r) == by
-            })
+        let under = prefix.trim_end_matches('/');
+        let mut asked: Vec<u32> = (all.get(&(read, by.clone(), bucket)).into_iter().flatten())
+            .copied()
+            .filter(|i| is_under(about(&records[*i as usize]), under))
             .collect();
         let when = |i: &u32| start_us(&records[*i as usize]);
         asked.sort_by_key(when);
@@ -322,7 +331,7 @@ pub(super) fn failed(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
             ctx.of_records(&mut g.ids.iter().map(|i| records[*i as usize].id)),
         )
         .weigh(n, 0, ctx.total)
-        .across([bucket].into_iter());
+        .across([bucket]);
         // from when, and whether it came back
         if n >= 3 && before && between * 10 <= n {
             let start = records.iter().map(start_us).min().unwrap_or(0);
@@ -403,6 +412,16 @@ pub(super) fn of_the_store(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>
         });
         o.text = crate::phrase::en(&o.phrases);
         out.push(o);
+    }
+}
+
+/// Whether a bucket's key is under `prefix` (`bucket/folder`), as
+/// [`place`] says them.
+fn is_under((bucket, key): At, prefix: &str) -> bool {
+    match prefix.strip_prefix(bucket) {
+        Some("") => true,
+        Some(rest) => (rest.strip_prefix('/')).is_some_and(|folder| key.starts_with(folder)),
+        None => bucket.starts_with(prefix),
     }
 }
 

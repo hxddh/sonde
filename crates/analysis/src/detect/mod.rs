@@ -248,6 +248,9 @@ pub(crate) struct Ctx<'a> {
     pub episodes: &'a [Episode],
     /// at any threshold ([`crate::episode::traces`])
     pub any: bool,
+    /// of an imported log ([`when::of_a_log`]): looked at once, as a run that
+    /// is none is gone through to its end
+    pub log: bool,
     /// each record by its id: read once, for every finding that names requests
     pub by_id: RecordsById<'a>,
     /// which episode each record belongs to
@@ -406,6 +409,7 @@ impl<'a> Ctx<'a> {
             records,
             episodes,
             any,
+            log: when::of_a_log(records),
             by_id,
             owner,
             total,

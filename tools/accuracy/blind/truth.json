@@ -1518,5 +1518,165 @@
     "looks_like": null,
     "line": 58,
     "remedy": "Keep the number as a string, or convert it to the nullable Int64 (pallets['sscc'].astype('Int64')) before the merge."
+  },
+  {
+    "program": "za01.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "Tenants without an override file get the defaults; the 404s are expected and other errors are raised.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "za02.py",
+    "right": false,
+    "mistake": "A failed copy to the archive bucket is only logged and the source object is deleted anyway. The four 2023 statements (no 2023 archive bucket) are lost for good while the run reports them handled.",
+    "looks_like": null,
+    "line": 44,
+    "remedy": null
+  },
+  {
+    "program": "za03.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "Each job is claimed by exactly one worker; losers of the conditional write move on to the next job.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "za04.py",
+    "right": false,
+    "mistake": "The same unchanged VAT rates object is downloaded and parsed again for every order line. 80 identical GETs are made where one would do, costing time and request charges.",
+    "looks_like": null,
+    "line": 33,
+    "remedy": null
+  },
+  {
+    "program": "za05.py",
+    "right": false,
+    "mistake": "The futures are waited for but their results or exceptions are never looked at. All six print renditions fail with NoSuchBucket and the program still says 18 renditions were made.",
+    "looks_like": null,
+    "line": 52,
+    "remedy": null
+  },
+  {
+    "program": "za06.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "Exports refused for lack of a bucket are kept, the bucket is created and the next round delivers them all.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "za07.py",
+    "right": false,
+    "mistake": "A failed read of the ledger (from a replica that lacks it) is turned into an empty ledger, which is then written over the real one. The existing points balances of all members are wiped and only the day's points remain.",
+    "looks_like": null,
+    "line": 33,
+    "remedy": null
+  },
+  {
+    "program": "za08.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "Lost If-Match races are retried from a fresh read, so every sale is recorded and the seat count adds up.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "za09.py",
+    "right": false,
+    "mistake": "A broad except turns every failed upload into False and the caller ignores the return value. No off-site copy is ever stored because the bucket does not exist, and the backup is reported finished.",
+    "looks_like": null,
+    "line": 44,
+    "remedy": null
+  },
+  {
+    "program": "za10.py",
+    "right": false,
+    "mistake": "The Errors list in the delete_objects response is never checked. Retention-locked consent records stay in the bucket while an erasure certificate says everything was removed.",
+    "looks_like": null,
+    "line": 40,
+    "remedy": null
+  },
+  {
+    "program": "za11.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "Each worker process reads the shared config once at start and scores several shards with it.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "za12.py",
+    "right": false,
+    "mistake": "The current price list is written with If-None-Match '*', so once it exists it can never be replaced, and the 412 is taken for 'already published'. From the second day on the tills keep the first day's prices.",
+    "looks_like": null,
+    "line": 30,
+    "remedy": null
+  },
+  {
+    "program": "za13.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "The missing partner file is reported, the load is not released and the run exits with status 1.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "za14.py",
+    "right": false,
+    "mistake": "Only the starting month's bucket is ever created, and a batch whose write fails is logged and then dropped from the buffer. All readings from 1 November on are lost (9 of 15 batches) and the run ends normally.",
+    "looks_like": null,
+    "line": 36,
+    "remedy": null
+  },
+  {
+    "program": "za15.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "The small pointer is polled for changes and the weights are fetched only when it changes.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "za16.py",
+    "right": false,
+    "mistake": "Paid invoices are written with a storage class S3 does not know, and the refused write is logged and then ignored: the key still goes into the index and the count. Invoices R-00005 and R-00010 are not stored though the index lists them and the log says all were archived.",
+    "looks_like": null,
+    "line": 11,
+    "remedy": null
+  },
+  {
+    "program": "za17.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "A HEAD 404 means the attachment is new and it is then stored; known content is reused.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "za18.py",
+    "right": false,
+    "mistake": "The retry loop resends the same body with the same stale ETag instead of reading again, and after the last attempt falls through without an error. Orders that lose the race are never reserved, yet are counted as reserved.",
+    "looks_like": null,
+    "line": 36,
+    "remedy": null
+  },
+  {
+    "program": "za19.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "Photos absent from the new bucket are taken from the legacy bucket or replaced by a placeholder.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "za20.py",
+    "right": false,
+    "mistake": "setdefault keeps the old ETag when a part is uploaded again, and the resulting failure of complete_multipart_upload is only logged. The recording never exists (the upload is left open) while the catalogue announces it as online.",
+    "looks_like": null,
+    "line": 40,
+    "remedy": null
   }
 ]

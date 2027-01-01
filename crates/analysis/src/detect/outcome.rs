@@ -130,7 +130,7 @@ pub(super) fn read_again(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) 
 pub(super) fn unused_names(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) {
     /// The names given, for each asked for.
     const EACH: u64 = 50;
-    if super::when::of_a_log(ctx.records) {
+    if ctx.log {
         return unused_in_a_log(ctx, EACH, out);
     }
     let Some(t) = crate::taken::taken(ctx.records, ctx.batches()) else {
@@ -217,8 +217,13 @@ fn unused_in_a_log(ctx: &Ctx, each: u64, out: &mut Vec<Observation>) {
             continue;
         }
         let again: Vec<u64> = of.ids.iter().copied().skip(1).collect();
+        // (of little of the log, it is worth knowing and no fault)
+        let say = match of.ids.len() * 20 >= ctx.total {
+            true => warn,
+            false => info,
+        };
         out.push(
-            warn(
+            say(
                 p(
                     "obs.unusednames.log",
                     &[
