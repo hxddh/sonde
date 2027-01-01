@@ -150,6 +150,13 @@ pub(super) fn cached(what: &str, range: bool, rewritten: bool) -> Fix {
     aio(code)
 }
 
+/// [`super::kept_a_minute`]'s.
+pub(super) fn kept_a_minute(what: &str) -> Fix {
+    aio(format!(
+        "# {what}\nimport time\nkept = {{}}\nasync def read(key, seconds=60):\n    until, body = kept.get(key, (0, None))\n    if body is None or time.monotonic() >= until:\n        obj = await s3.get_object(Bucket=b, Key=key)\n        body = await obj[\"Body\"].read()\n        kept[key] = (time.monotonic() + seconds, body)\n    return body"
+    ))
+}
+
 /// [`super::packed`]'s.
 pub(super) fn packed(head: &str, write: bool, media: bool) -> Fix {
     let code = match (write, media) {

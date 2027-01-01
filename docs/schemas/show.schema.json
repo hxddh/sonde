@@ -519,6 +519,8 @@
             "obs.deletedinuse",
             "obs.tagslost",
             "obs.renewed",
+            "obs.failed",
+            "obs.slower",
             "obs.notstored",
             "obs.partlost",
             "obs.emptied",
@@ -2148,6 +2150,88 @@
             ]
           },
           "description": "The two runs step by step, what moved the most first, 8 at most and none that stayed the same (45.0)."
+        },
+        "senders": {
+          "type": "array",
+          "description": "Of two imports (56.0): who sent more, fewer, slower or failing requests to a folder than in the log before, what matters most first, 12 at most; absent when none did.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "who": {
+                "type": "string"
+              },
+              "place": {
+                "type": "string",
+                "description": "The bucket and its first folder."
+              },
+              "kind": {
+                "type": "string"
+              },
+              "what": {
+                "type": "string",
+                "enum": [
+                  "stopped",
+                  "started",
+                  "failing",
+                  "recovered",
+                  "slower",
+                  "faster",
+                  "more",
+                  "fewer"
+                ]
+              },
+              "requests": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "integer"
+                  }
+                ],
+                "items": false
+              },
+              "failed": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "integer"
+                  }
+                ],
+                "items": false
+              },
+              "medianMs": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "items": false,
+                "description": "Of requests of one size; absent when either is not known."
+              },
+              "text": {
+                "type": "string",
+                "description": "Display text, not stable."
+              }
+            },
+            "required": [
+              "who",
+              "place",
+              "kind",
+              "what",
+              "requests",
+              "failed",
+              "text"
+            ]
+          }
         }
       },
       "required": [
@@ -2970,6 +3054,7 @@
           "type": "string",
           "enum": [
             "untimed",
+            "several",
             "nothing",
             "unreachable",
             "refused",

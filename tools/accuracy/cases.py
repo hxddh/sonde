@@ -1989,5 +1989,55 @@ def a_page_of_one_after_another(t):
     blobs(t, False)
 
 
+# ---------------------------------------------------------------- what failed (56.0)
+
+
+def archive(t, drop):
+    """Statements copied to the year's bucket, which one year has none of."""
+    names = [f"{t}live/{year}-{n}.json" for year in (2029, 2030) for n in range(4)]
+    for k in names:
+        put(k, {"k": k, "text": "x" * 2000})
+    left = []
+    for k in names:
+        to = B if "2030" in k else "no-such-bucket-here"
+        try:
+            s3.copy_object(Bucket=to, Key=k.replace("live/", "kept/"), CopySource={"Bucket": B, "Key": k})
+        except ClientError as e:
+            print("not copied", k, e.response["Error"]["Code"])
+            left.append(k)
+            continue
+    if left and not drop:
+        sys.exit(f"{len(left)} not copied")
+
+
+@case
+def copies_that_failed_and_were_only_printed(t):
+    archive(t, True)
+
+
+@case
+def copies_that_failed_and_ended_the_run(t):
+    archive(t, False)
+
+
+@case
+def written_elsewhere_where_the_first_refused(t):
+    for n in range(6):
+        for to in ("no-such-bucket-here", B):
+            try:
+                s3.put_object(Bucket=to, Key=f"{t}out/{n}.json", Body=b"x" * (70_000 + n))
+                break
+            except ClientError:
+                continue
+
+
+@case
+def a_flag_looked_at_while_it_waits(t):
+    put(f"{t}flags.json", {"on": False})
+    for _ in range(12):
+        get(f"{t}flags.json")
+        time.sleep(1.1)
+
+
 if __name__ == "__main__":
     CASES[sys.argv[1]](sys.argv[2])

@@ -3,7 +3,7 @@
 import { computed, signal, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Bar, Plot, PlotAxis } from "nsh/base/plot";
-import { bytes, count, duration } from "../../format";
+import { bytes, count, duration, moment } from "../../format";
 import { t } from "../../i18n";
 import { say } from "../../phrases";
 import type { ObjectHistory, Origins, Publishing, Why } from "../../types";
@@ -96,7 +96,7 @@ export function PublishOrder(props: { why: Why; picked: Picked | null; onPick: (
   const most = computed(() => Math.max(1e-9, ...p().steps.flatMap((s) => s.spans.map((x) => x.toMs)), ...versionsOf(p()).map((v) => v.toMs), ...p().gaps.map((g) => g.toMs)));
   const rows = computed((): Row[] => [
     ...tablesOf(p()).map((x) => ({ does: "table" as const, name: x.name, requests: 0, marks: versionMarks(x.versions, most()), lines: tableLines(x) })),
-    ...p().steps.map((s) => ({ does: s.does, name: s.on, place: s.place, requests: s.requests, marks: s.spans.map((x) => seen({ from: x.fromMs, to: x.toMs }, most())), lines: [`${t(`publish.${s.does}`)} · ${t("runs.requestsN", { n: s.requests })}`, `+${duration(s.spans[0].fromMs)} – +${duration(s.spans[s.spans.length - 1].toMs)}`, ...(s.place ? [s.place] : [])] })),
+    ...p().steps.map((s) => ({ does: s.does, name: s.on, place: s.place, requests: s.requests, marks: s.spans.map((x) => seen({ from: x.fromMs, to: x.toMs }, most())), lines: [`${t(`publish.${s.does}`)} · ${t("runs.requestsN", { n: s.requests })}`, `${moment(s.spans[0].fromMs)} – ${moment(s.spans[s.spans.length - 1].toMs)}`, ...(s.place ? [s.place] : [])] })),
     ...(p().gaps.length ? [{ does: "risk" as const, name: t("publish.atRisk"), requests: 0, marks: p().gaps.map((g) => seen({ from: g.fromMs, to: g.toMs }, most())), lines: [...p().gaps.slice(0, 3).map(riskSaid), ...(p().gaps.length > 3 ? ["…"] : [])] }] : []),
   ]);
   const lit = (r: Row) => !props.picked || r.does === "risk" || r.does === "table" || (r.place !== undefined && picksPlace(props.picked, r.place, props.why));
@@ -201,7 +201,7 @@ export function KeyOrigins(props: { why: Why; picked: Picked | null; onPick: (p:
   const at = (s: Step) => (s.could === undefined ? "" : t("origins.atOnce", { now: count(s.atOnce), could: count(s.could) }));
   const tip = () => {
     const r = hovered() === null ? null : rows()[hovered()!];
-    return r ? { title: `${r.kind} ${r.on}`, lines: [`${t(`origins.${r.how}`)}${r.from === undefined ? "" : ` · ${t("origins.from", { on: source(r)! })}`}`, [t("runs.requestsN", { n: r.requests }), at(r)].filter(Boolean).join(" · "), `+${duration(r.spans[0].fromMs)} – +${duration(r.spans[r.spans.length - 1].toMs)}`, ...(r.place ? [r.place] : [])] } : null;
+    return r ? { title: `${r.kind} ${r.on}`, lines: [`${t(`origins.${r.how}`)}${r.from === undefined ? "" : ` · ${t("origins.from", { on: source(r)! })}`}`, [t("runs.requestsN", { n: r.requests }), at(r)].filter(Boolean).join(" · "), `${moment(r.spans[0].fromMs)} – ${moment(r.spans[r.spans.length - 1].toMs)}`, ...(r.place ? [r.place] : [])] } : null;
   };
   const label = () => originsSaid(o());
   return (
@@ -278,7 +278,7 @@ export function ObjectLives(props: { why: Why; picked: Picked | null; onPick: (p
   const deepest = () => Math.max(0, ...laid().map((x) => x.length));
   const hovered = signal<number | null>(null);
   const readsOf = (l: Life) => l.reads.length + (l.moreReads ?? 0);
-  const span = (l: Life) => t(l.toMs === undefined ? "lives.since" : l.deleted ? "lives.deleted" : "lives.until", { a: l.fromMs === undefined ? t("lives.before") : `+${duration(l.fromMs)}`, b: duration(l.toMs ?? 0) });
+  const span = (l: Life) => t(l.toMs === undefined ? "lives.since" : l.deleted ? "lives.deleted" : "lives.until", { a: l.fromMs === undefined ? t("lives.before") : moment(l.fromMs), b: moment(l.toMs ?? 0) });
   const tip = () => {
     const r = hovered() === null ? null : rows()[hovered()!];
     if (!r) return null;

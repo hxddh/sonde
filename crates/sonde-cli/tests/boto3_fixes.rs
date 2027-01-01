@@ -377,9 +377,28 @@ fn an_object_replaced_as_it_is_read_is_of_one_version_with_the_fix() {
         return;
     }
     let t = tempfile::tempdir().unwrap();
+    // (replaced by the program itself once a range of it was answered, so that
+    // each replacement comes midway: a second thread's may come between readings)
     let program = |read: &str, held: &str| {
         format!(
-            "{PRELUDE}size, chunk = 2 << 20, 512 << 10\nkey = \"prices.bin\"\ndef publish(n):\n    s3.put_object(Bucket=b, Key=key, Body=bytes([n]) * size)\npublish(0)\ndef publisher():\n    for n in range(1, 25):\n        publish(n)\n        time.sleep(0.12)\n{read}\nw = threading.Thread(target=publisher)\nw.start()\nwhile w.is_alive():\n    whole = read_whole(key, chunk)\n    assert len(whole) == size\n    {held}\n"
+            r#"{PRELUDE}size, chunk = 2 << 20, 512 << 10
+key = "prices.bin"
+def publish(n):
+    s3.put_object(Bucket=b, Key=key, Body=bytes([n]) * size)
+publish(0)
+got = []
+def replace(**_):
+    got.append(1)
+    if len(got) in (2, 12, 22):
+        publish(len(got))
+s3.meta.events.register("after-call.s3.GetObject", replace)
+{read}
+for _ in range(10):
+    whole = read_whole(key, chunk)
+    assert len(whole) == size
+    {held}
+assert len(got) > 22
+"#
         )
     };
     let bad = "def read_whole(key, chunk):\n    return b\"\".join(s3.get_object(Bucket=b, Key=key, Range=f\"bytes={at}-{at + chunk - 1}\")[\"Body\"].read() for at in range(0, size, chunk))";

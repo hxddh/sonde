@@ -4,7 +4,7 @@
 
 import { type JSX, Text, View } from "nsh";
 import { Editor, type EditorDiagnostic } from "nsh/base";
-import { count, date, duration, transfer } from "../format";
+import { count, date, duration, logClock, moment, transfer } from "../format";
 import { t } from "../i18n";
 import { programsOf, tookMs } from "../signals";
 import type { Header, RequestRecord } from "../types";
@@ -100,7 +100,7 @@ export const newConnection = (r: Pick<RequestRecord, "responseHeaders">): boolea
 export function recordTime(time: string, runStart?: string | null): string {
   const at = date(time, "ms");
   const ms = runStart ? new Date(time).getTime() - new Date(runStart).getTime() : Number.NaN;
-  return Number.isFinite(ms) && ms >= 0 ? `${at} · +${duration(ms)}` : at;
+  return Number.isFinite(ms) && ms >= 0 && !logClock() ? `${at} · ${moment(ms)}` : at;
 }
 
 /** A request in full: status, timing, ids, then its parts: error, query, headers. */

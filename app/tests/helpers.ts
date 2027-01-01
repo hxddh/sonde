@@ -214,6 +214,30 @@ export function runText(n: number, command: string, created: string, throttled =
   return `${lines.join("\n")}\n`;
 }
 
+/** Twelve hours of a store's access log, as its import is kept: a web service that reads two folders twice a minute, and
+ * a nightly writer. The `changed` day, the writer never comes, and reads of one folder take ten times as long from the
+ * fifth hour on. */
+export function logText(created: string, changed = false): string {
+  const t0 = Date.parse(created);
+  const lines = [JSON.stringify({ format: "sonde-run", version: 3, created, endpoint: "demo", url: "", region: "", command: "logs of s3://demo/logs/", wholeSeconds: true })];
+  let id = 0;
+  const add = (at: number, role: string, kind: string, key: string, took: number) =>
+    lines.push(
+      JSON.stringify({
+        id: ++id, time: new Date(t0 + at * 1000).toISOString(), endpoint: "demo", kind, method: kind === "PutObject" ? "PUT" : "GET", url: "", bucket: "shop", key, query: [], status: 200,
+        latencyMs: took, retries: 0, requestId: `L${id}`, hostId: null, requestHeaders: [], responseHeaders: [], requestBytes: kind === "PutObject" ? 9000 : null, responseBytes: kind === "PutObject" ? 0 : 9000,
+        firstByteMs: took - 2, requester: `arn:aws:sts::123456789012:assumed-role/${role}/i-${id % 3}`,
+      }),
+    );
+  for (let i = 0; i < 12 * 60; i++) {
+    const slow = changed && i >= 5 * 60;
+    add(i * 60, "shop-web", "GetObject", `images/${i}.webp`, 20 + (i % 7));
+    add(i * 60 + 30, "shop-web", "GetObject", `prices/${i}.json`, (20 + (i % 7)) * (slow ? 10 : 1));
+    if (!changed && i % 10 === 0) add(i * 60 + 45, "shop-export", "PutObject", `exports/${i}.csv`, 40);
+  }
+  return `${lines.join("\n")}\n`;
+}
+
 /** A run that keeps `folders` folders busy for `seconds`, a read of each every second: the heat maps' fullest grid. */
 export function gridText(folders: number, seconds: number, created: string): string {
   const t0 = Date.parse(created);

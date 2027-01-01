@@ -14,6 +14,7 @@ use crate::profile::Profile;
 
 pub(crate) mod asyncio;
 mod consequence;
+mod failed;
 mod kept;
 mod lost;
 mod missed;
@@ -736,6 +737,7 @@ let part = s3.get_object().bucket(b).key(k).range(format!("bytes={start}-{end}")
         "obs.nameinuse" | "obs.staleround" | "obs.ownoutput" | "obs.misspelt" | "obs.deletedinuse" | "obs.tagslost" | "obs.renewed" | "obs.notstored" => {
             consequence::for_key(key)
         }
+        "obs.failed" | "obs.failed.read" => failed::for_key(key),
         "obs.partlost" | "obs.emptied" | "obs.sweptunread" | "obs.offsetlost" | "obs.abortedinuse" | "obs.classlost" => {
             lost::for_key(key)
         }
@@ -754,10 +756,18 @@ let part = s3.get_object().bucket(b).key(k).range(format!("bytes={start}-{end}")
 /// objects packed as what they are (records as JSONL, media as tar shards),
 /// requests sent at once by the operation they are, what is read again kept
 /// until the program writes it when it does between its reads (`rewritten`),
+/// kept a minute at a time where the program lives longer (`aged`),
 /// a loop that comes back to its keys sent a round at a time (`rounds`).
 /// [`for_key`] for the rest.
-pub fn for_finding(key: &str, rs: &[&Record], rewritten: bool, rounds: bool) -> Vec<Fix> {
+pub fn for_finding(
+    key: &str,
+    rs: &[&Record],
+    rewritten: bool,
+    aged: bool,
+    rounds: bool,
+) -> Vec<Fix> {
     match key {
+        "obs.hot" | "obs.hot.mixed" | "obs.hot.many" if aged && !rewritten => kept_a_minute(),
         "obs.hot" | "obs.hot.mixed" | "obs.hot.many" => cached(false, rewritten),
         "obs.rangeagain" => cached(true, rewritten),
         "obs.small" => packed(true, media(rs)),
@@ -1027,6 +1037,100 @@ async fn write(s3: &Client, cache: &mut HashMap<(String, String), Bytes>, b: &st
         owned("go", format!("// {what}\n{go}{go_w}")),
         owned("js", format!("// {what}\n{js}{js_w}")),
         owned(RUST_AWS, format!("// {what}\n{rust}{rust_w}")),
+    ]
+}
+
+/// A key read once and kept for a minute, by a program that lives longer
+/// than what it reads may stay the same (a service's configuration, 56.0):
+/// kept for good, a change would never be seen.
+fn kept_a_minute() -> Vec<Fix> {
+    let what = "keep it for a minute, then read it again: a change is seen within one, and each process keeps its own";
+    vec![
+        owned(
+            "python",
+            format!(
+                r##"# {what}
+import time
+kept = {{}}
+def read(key, seconds=60):
+    until, body = kept.get(key, (0, None))
+    if body is None or time.monotonic() >= until:
+        body = s3.get_object(Bucket=b, Key=key)["Body"].read()
+        kept[key] = (time.monotonic() + seconds, body)
+    return body"##
+            ),
+        ),
+        asyncio::kept_a_minute(what),
+        owned(
+            "java",
+            format!(
+                r##"// {what}
+record Kept(long until, byte[] body) {{}}
+Map<String, Kept> cache = new ConcurrentHashMap<>();
+byte[] read(String key) {{
+    return cache.compute(key, (k, was) -> was != null && System.nanoTime() - was.until() < 0 ? was
+        : new Kept(System.nanoTime() + 60_000_000_000L, s3.getObjectAsBytes(r -> r.bucket(b).key(key)).asByteArray())).body();
+}}"##
+            ),
+        ),
+        owned(
+            "go",
+            format!(
+                r##"// {what}
+type kept struct {{
+    until time.Time
+    body  []byte
+}}
+
+var cache sync.Map // of the package: kept from one call to the next
+
+func read(ctx context.Context, k string) ([]byte, error) {{
+    if v, ok := cache.Load(k); ok && time.Now().Before(v.(kept).until) {{
+        return v.(kept).body, nil
+    }}
+    out, err := s3c.GetObject(ctx, &s3.GetObjectInput{{Bucket: &b, Key: &k}})
+    if err != nil {{
+        return nil, err
+    }}
+    defer out.Body.Close()
+    body, err := io.ReadAll(out.Body)
+    if err != nil {{
+        return nil, err
+    }}
+    cache.Store(k, kept{{time.Now().Add(time.Minute), body}})
+    return body, nil
+}}"##
+            ),
+        ),
+        owned(
+            "js",
+            format!(
+                r##"// {what}
+const cache = new Map();
+async function read(k, ms = 60_000) {{
+  const was = cache.get(k);
+  if (was && performance.now() < was.until) return was.body;
+  const obj = await s3.send(new GetObjectCommand({{ Bucket: b, Key: k }}));
+  const body = await obj.Body.transformToByteArray();
+  cache.set(k, {{ until: performance.now() + ms, body }});
+  return body;
+}}"##
+            ),
+        ),
+        owned(
+            RUST_AWS,
+            format!(
+                r##"// {what}
+async fn read(s3: &Client, cache: &mut HashMap<String, (std::time::Instant, Bytes)>, b: &str, k: &str) -> Result<Bytes, Box<dyn Error + Send + Sync>> {{
+    if let Some((_, body)) = cache.get(k).filter(|(at, _)| at.elapsed() < Duration::from_secs(60)) {{
+        return Ok(body.clone());
+    }}
+    let body = s3.get_object().bucket(b).key(k).send().await?.body.collect().await?.into_bytes();
+    cache.insert(k.to_owned(), (std::time::Instant::now(), body.clone()));
+    Ok(body)
+}}"##
+            ),
+        ),
     ]
 }
 
@@ -1499,6 +1603,9 @@ pub fn catalogue() -> Vec<Snippet> {
                     format!("{key}[rewritten]"),
                     cached(key == "obs.rangeagain", true),
                 );
+                if key != "obs.rangeagain" {
+                    add(format!("{key}[aged]"), kept_a_minute());
+                }
             }
             "obs.small" | "obs.smallreads" => {
                 add(format!("{key}[records]"), packed(key == "obs.small", false));
@@ -1660,7 +1767,12 @@ impl<'a> Reckoning<'a> {
     /// The reckoning of `header`'s run: its program's time
     /// ([`Reckoning::program`]). The demo store's times rank its findings
     /// as any store's, said indicative where they are said (39.0).
-    pub fn on(self, header: &crate::run::RunHeader) -> Self {
+    pub fn on(mut self, header: &crate::run::RunHeader) -> Self {
+        // (of several programs' requests no time of one's is saved: 56.0)
+        if self.timed && crate::program::several(header, self.records).is_some() {
+            self.timed = false;
+            self.orders = None;
+        }
         self.program(header.program_ms)
     }
 
@@ -2933,6 +3045,10 @@ fn kind_name(key: &str) -> &'static str {
         "obs.tagslost" => "tags wiped by a later set",
         "obs.renewed" => "an old object made the newest by a copy",
         "obs.notstored" => "writes refused and let go",
+        "obs.slower" => "requests that became slower",
+        "obs.failed.store" => "requests the store failed",
+        "obs.failed" => "writes that failed, and were never made",
+        "obs.failed.read" => "reads that failed, and were never answered",
         "obs.partlost" => "parts written over unread",
         "obs.emptied" => "files stored empty",
         "obs.sweptunread" => "late files deleted unread",
@@ -2945,7 +3061,7 @@ fn kind_name(key: &str) -> &'static str {
         "obs.stoppedatgap" => "a count ended at a gap",
         "obs.elsewhere" => "names asked for in another folder",
         "obs.readagain" => "the same bytes downloaded again and again",
-        "obs.unusednames" => "a folder listed for a few of its names",
+        "obs.unusednames" | "obs.unusednames.log" => "a folder listed for a few of its names",
         "obs.movedfirst" => "inputs moved away before their output",
         "obs.overlap" => "ranges that share a byte",
         "obs.laterlook" => "a write held to a later look than its read",
@@ -3114,6 +3230,7 @@ mod tests {
             &lists.iter().collect::<Vec<_>>(),
             false,
             false,
+            false,
         );
         assert!(fixes.iter().all(|f| !f.code.contains("GetObject")
             && !f.code.contains("get_object")
@@ -3127,6 +3244,7 @@ mod tests {
         let fixes = for_finding(
             "obs.serial",
             &parts.iter().collect::<Vec<_>>(),
+            false,
             false,
             false,
         );
@@ -3182,8 +3300,7 @@ mod tests {
         let rs: Vec<Record> = (0..24u64)
             .map(|i| Record {
                 id: i + 1,
-                time: DateTime::from_timestamp_millis(1_700_000_000_000 + i as i64 * 5_000)
-                    .unwrap(),
+                time: DateTime::from_timestamp_millis(1_700_000_000_000 + i as i64 * 50).unwrap(),
                 method: "GET".into(),
                 kind: "GetObject".into(),
                 bucket: Some("b".into()),
@@ -3237,8 +3354,7 @@ mod tests {
         let rs: Vec<Record> = (0..24u64)
             .map(|i| Record {
                 id: i + 1,
-                time: DateTime::from_timestamp_millis(1_700_000_000_000 + i as i64 * 5_000)
-                    .unwrap(),
+                time: DateTime::from_timestamp_millis(1_700_000_000_000 + i as i64 * 50).unwrap(),
                 method: "GET".into(),
                 kind: "GetObject".into(),
                 bucket: Some("b".into()),

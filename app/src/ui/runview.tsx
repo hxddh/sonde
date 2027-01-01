@@ -6,7 +6,7 @@
 
 import { computed, effect, type JSX, List, Scroll, signal, Text, token, untracked, View, type ViewRef } from "nsh";
 import { DataTable, type DataTableRef, type DataTableSort, TextView, type TextViewDocument } from "nsh/base";
-import { change, clock, count, date, duration, factor, middle, percent, shortKeys, transfer } from "../format";
+import { change, clock, count, date, duration, factor, logClock, middle, percent, shortKeys, transfer } from "../format";
 import { lang, t } from "../i18n";
 import { episodeNotes, episodeTitle, observationSaving, observationText, observationWhy, said as saidArg, say } from "../phrases";
 import { Chart, EvidencePicture, evidenceLegend, Legend, stragglersOf, timed, Waterfall } from "./plots";
@@ -248,7 +248,7 @@ export function sinceSaid(s: SinceLast): string {
   if (s.allFailed) return t("fix.sinceAllFailed");
   const c = s.change;
   const part = (label: string, a: string, b: string) => `${label} ${pair(a, b)}`;
-  const figures = c ? [part(t("compare.requests"), count(c.requests[0]), count(c.requests[1])), part(t("compare.waiting"), duration(c.waitingMs[0]), duration(c.waitingMs[1])), ...(c.errors[0] !== c.errors[1] ? [part(t("signal.errors"), count(c.errors[0]), count(c.errors[1]))] : [])].join(" · ") : "";
+  const figures = c ? [part(t("compare.requests"), count(c.requests[0]), count(c.requests[1])), ...(c.waitingKnown === false ? [] : [part(t("compare.waiting"), duration(c.waitingMs[0]), duration(c.waitingMs[1]))]), ...(c.errors[0] !== c.errors[1] ? [part(t("signal.errors"), count(c.errors[0]), count(c.errors[1]))] : [])].join(" · ") : "";
   return t("fix.since", { what: [findingsSaid(s.findings), figures].filter(Boolean).join(" · ") });
 }
 
@@ -286,6 +286,11 @@ const HEAD_KINDS = ["program", "firstByte", "store", "roundTrips", "concurrency"
  * limits it, where its time went, what changed) are its tooltips. */
 export function RunHeader(props: { view: RunView; /** its commands, at the title's end */ actions?: () => JSX.Element; /** a press on a figure: its chart, on the Time pane */ onSignal?: (id: SignalId) => void; /** the run against its program's run before (the app's: none on a shared page) */ since?: SinceLast | null; /** the since pressed: the run's History */ onHistory?: () => void; /** what marks the run (a trial of another run), under its headline */ children?: JSX.Element; /** folded to its command and commands (a short pane scrolled away from its top): the headline and the figures wait for its return */ folded?: boolean }) {
   const s = () => props.view.summary;
+  // an import's moments are its log's clock's, wherever the run is shown (its charts, its operations)
+  effect(() => {
+    const p = props.view.profile;
+    logClock.set(p?.clockFrom ? { from: Date.parse(p.clockFrom), wallMs: p.wallMs } : null);
+  });
   const line = () => {
     const parts = [t("timeline.operations", { n: count(s().requests), ops: t("figure.operationsN", { n: count(props.view.operationsTotal) }), secs: runTime(props.view) })];
     if (s().errors) parts.push(t("timeline.errors", { n: s().errors }));
@@ -324,7 +329,8 @@ export function RunHeader(props: { view: RunView; /** its commands, at the title
   const since = () => sinceShort(props.since);
   const tiles = () => {
     const x = signalsOf(props.view);
-    return x ? signalTiles(x, props.view.summary.misses, props.view.profile?.meanInFlight) : [];
+    // (how many at once is not known of a log to the second, and is no figure of it)
+    return x ? signalTiles(x, props.view.summary.misses, props.view.profile?.meanInFlight).filter((k) => k.id !== "inFlight" || !props.view.profile?.wholeSeconds) : [];
   };
   // each figure said with what it counts: "172 requests · 0% errors · median 1.4 ms · 71.5 KiB · up to 8 at once"
   const said = (x: SignalTile) =>
@@ -705,6 +711,14 @@ export function sharedNext(command: string | null | undefined, identity: string 
 export function heldByCheck(command: string | null | undefined): boolean {
   const c = command?.trim();
   return !!c && !c.startsWith("imported from ") && !c.startsWith("replay of ");
+}
+
+/** What is said of a run nothing was found in: with what went wrong in it all the same, so that no run with failures reads
+ * as a clean one (as the CLI says it). */
+export function unjudgedSaid(v: Pick<RunView, "signals" | "summary">): string {
+  const failed = v.signals?.errors.gaveUp ?? 0;
+  const wrong = [failed > 0 ? t("review.butFailed", { n: failed }) : "", v.summary.misses > 0 ? t("review.butMissed", { n: v.summary.misses }) : ""].filter(Boolean);
+  return wrong.length ? t("review.unjudgedBut", { wrong: wrong.join(t("review.butJoin")) }) : t("review.unjudged");
 }
 
 /** Where each diagnosis begins, by its number in the plan: for the shape. */

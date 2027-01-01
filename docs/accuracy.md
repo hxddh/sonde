@@ -225,6 +225,8 @@ know the rules are run once, and what sonde said that first time stays here, wha
 | … `x01`–`x20`, after those made from `v` too | 20 | 1 of 13 | 3 of 7 |
 | … jobs of open-source projects (`w01`–`w10`) | 10 | 2 of 6 | 2 of 4 |
 | 51.0 (`y01`–`y20`) | 20 | 0 of 13 | 3 of 7 |
+| 56.0 (`za01`–`za20`: failures caught and passed over), on 55.0.0 | 20 | 1 of 11 | 9 of 9 |
+| … on 56.0 itself, its rules made after | the same 20 | 9 of 11 | 9 of 9 |
 
 48.0, 49.0 and 50.0 each set out to do better (50.0: a third found, three in four left alone). **None did**, and 51.0 made no rule for it. Each set is asked
 for mistakes other than those before it, and sonde knows the kinds it has rules for: of what a stranger gets wrong it finds
@@ -388,6 +390,29 @@ every run shares.
 Mended since, so no measure of the next stranger's: the words on t02, t11 and t16; `new-file`'s on t20; an id all of digits.
 Not mended: t19, whose two reads and two writes are, request for request, what two writers would send. No rule was added
 for what was missed.
+
+### 56.0's
+
+Two sets, each by someone who did not know the rules, run once on 55.0.0 before any was changed; then on 56.0, whose rules were made
+for such failures, so its figures say what it does now and not how it would do with a stranger's.
+
+Programs that catch a failure and go on, beside right ones that do the same where it is an answer (a lock lost, a file that need not be there):
+
+| | |
+|---|---|
+| Found (56.0) | what was to be written and never was: a copy that failed before its source was deleted (za02), and za04, za05, za09, za10, za14, za16, za18, za20 |
+| Missed | za07, za12: every request was answered; what is wrong is in what the program did with the answers |
+
+[Days of production logs](../tools/accuracy/logs) (access logs, CloudTrail, a trace; 16,000 to 30,000 requests of five to seven services each; 8 with
+11 problems, 4 healthy days). A problem is told when its service, its folder and when it began are:
+
+| | 55.0.0 | 56.0 |
+|---|---|---|
+| Problems told | 0 of 11 (3 counted, with neither who nor when) | 10 of 11 |
+| … beside the log of the day before (two have one) | 0 of 2 | 2 of 2 |
+| Healthy days with a new warning | | 0 of 4 |
+
+Missed: a service that stopped sending, with no error (zl04): in one log it looks like a job that was done. Beside another log it is the first line.
 
 ### 51.0's
 

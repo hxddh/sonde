@@ -2,9 +2,9 @@
 // it draws (over the stretch shown): its title asks, this says. How to read a
 // chart is not said here: it is the frame's `how`, behind the info mark.
 
-import { bytes, change, cost, count, duration, percent, rate } from "../../format";
+import { bytes, change, cost, count, duration, moment, percent, rate } from "../../format";
 import { t } from "../../i18n";
-import { concurrencySaid, FEW, sizeLabel, transportSaid } from "../../signals";
+import { concurrencySaid, FEW, requestRate, sizeLabel, transportSaid } from "../../signals";
 import type { Profile, RunChange, Signals } from "../../types";
 import { groupName, sliceAt, slotMs } from "./system";
 
@@ -21,8 +21,8 @@ export const fewMark = few;
 export const requestsIn = (p: Profile) => p.rate.reduce((n, b) => n + requests(b), 0);
 
 /** The busiest slice's requests as a rate, with its unit: "15 in 5 ms" in slices under a second, "120/s" from
- * slices of a second up (a count of a slice whose length is not said is no rate). */
-export const slicePeak = (n: number, binMs: number) => (binMs >= 1000 ? t("shape.peakRate", { n: rate((n * 1000) / binMs) }) : t("shape.peakIn", { n: count(n), t: duration(binMs) }));
+ * slices of a second up, by `of`'s unit (a count of a slice whose length is not said is no rate). */
+export const slicePeak = (n: number, binMs: number, of = n) => (binMs >= 1000 ? requestRate((n * 1000) / binMs, (of * 1000) / binMs) : t("shape.peakIn", { n: count(n), t: duration(binMs) }));
 
 /** Whether any request began in slices `a` to `b`: a stretch of none is no stretch to reckon. */
 export const began = (p: Profile, a: number, b: number) => p.rate.slice(a, b + 1).some((x) => requests(x) > 0);
@@ -41,9 +41,9 @@ export function timelineSaid(p: Profile, range?: [number, number] | null): strin
   // no slice holds two: when they began, first to last
   if (requests(p.rate[peak]) === 1 && n > 1) {
     const at = p.rate.slice(a, b + 1).filter((x) => requests(x) > 0);
-    return t("timeline.textApart", { n: count(n), a: duration(at[0].tMs), b: duration(at[at.length - 1].tMs) });
+    return t("timeline.textApart", { n: count(n), a: moment(at[0].tMs), b: moment(at[at.length - 1].tMs) });
   }
-  return t("timeline.text", { n: count(n), peak: slicePeak(requests(p.rate[peak]), p.binMs), at: duration(p.rate[peak].tMs) });
+  return t("timeline.text", { n: count(n), peak: slicePeak(requests(p.rate[peak]), p.binMs), at: moment(p.rate[peak].tMs) });
 }
 
 /** What ran at once: the most in flight, and when (of the stretch shown). */
@@ -69,7 +69,7 @@ function lanesPeak(p: Profile, domainMs?: [number, number] | null): string {
       if (x.n > n) (n = x.n), (at = x.tMs);
     }
   }
-  return n <= 1 ? t("lanes.text.one") : t("lanes.text", { n: count(n), at: duration(at) });
+  return n <= 1 ? t("lanes.text.one") : t("lanes.text", { n: count(n), at: moment(at) });
 }
 
 /** How much moved: the bytes each way over the stretch shown, and the busiest moment. */
@@ -90,8 +90,8 @@ export function bytesSaid(s: Signals, range?: [number, number] | null): string {
   const total = range ? [sent * per, got * per] : [s.bytes.upBytes, s.bytes.downBytes];
   // of the whole run, where Rust counted them (34.7): the bytes read again, and what the listings returned
   const again = !range && (s.bytes.readAgain ?? 0) > 0 ? t("bytesTime.readAgain", { size: bytes(s.bytes.readAgain!), pct: percent(s.bytes.readAgain! / Math.max(s.bytes.downBytes, 1)) }) : "";
-  const listed = !range && s.listing && s.listing.lists > 0 ? t("bytesTime.listed", { n: count(s.listing.lists), keys: count(s.listing.keys) }) : "";
-  return [t("bytesTime.text", { up: bytes(total[0]), down: bytes(total[1]), at: duration(slotMs(s, peak)) }), again, listed].filter(Boolean).join("; ");
+  const listed = !range && s.listing && s.listing.lists > 0 && s.listing.keys > 0 ? t("bytesTime.listed", { n: count(s.listing.lists), keys: count(s.listing.keys) }) : "";
+  return [t("bytesTime.text", { up: bytes(total[0]), down: bytes(total[1]), at: moment(slotMs(s, peak)) }), again, listed].filter(Boolean).join("; ");
 }
 
 /** A group of requests a table or chart reads (a kind of request, a prefix…). */
@@ -131,6 +131,9 @@ function medianOf(rows: Profile["rate"]): number | null {
   return null;
 }
 
+/** The folder a log's finding says got slower in the slices shown, the largest first. */
+const slowedIn = (p: Profile, rows: Profile["rate"]) => (rows.length ? p.slowed?.find((x) => x.fromMs < rows[rows.length - 1].tMs + p.binMs && x.toMs > rows[0].tMs) : undefined);
+
 /** Whether requests slowed: the median of the first half against the second,
  * and the slowest slice's p95 (of the stretch shown). */
 export function latencySaid(p: Profile, range?: [number, number] | null): string {
@@ -141,11 +144,14 @@ export function latencySaid(p: Profile, range?: [number, number] | null): string
   // the slowest p95 of a slice of enough requests to have one (else of any: the sentence is then marked few)
   const told = has.filter((x) => requests(x) >= FEW);
   const worst = (told.length ? told : has).reduce((m, x) => (x.p95Ms > m.p95Ms ? x : m), (told.length ? told : has)[0]);
-  const tail = { p95: duration(worst.p95Ms), at: duration(worst.tMs) };
+  const tail = { p95: duration(worst.p95Ms), at: moment(worst.tMs) };
   const mid = Math.floor(rows.length / 2);
   const first = medianOf(rows.slice(0, mid));
   const second = medianOf(rows.slice(mid));
   const mark = few(rows.reduce((n, x) => n + requests(x), 0));
+  // a folder of a log that got slower (its finding): where, and from when; all requests' median hides it
+  const slow = slowedIn(p, rows);
+  if (slow) return t(slow.still ? "latencyTime.slowed" : "latencyTime.slowedUntil", { what: `${slow.kind} ${slow.place}`, from: moment(slow.fromMs), to: moment(slow.toMs) });
   // the median said: of every request, where the profile is the stretch's own (as the heat map's sentence says it);
   // the slices' weighted median only for a zoom into them, and for the halves compared
   const median = !range && p.p50Ms != null ? p.p50Ms : (medianOf(rows) ?? 0);
@@ -179,7 +185,7 @@ export function scatterSaid(p: Profile, domainMs?: [number, number] | null): str
   if (rows.length === 0) return "";
   const slow = rows.reduce((m, x) => (x.ms > m.ms ? x : m), rows[0]);
   const g = p.groups[slow.group];
-  return t("scatter.text", { n: count(rows.length), kind: g ? groupName(g) : "—", ms: duration(slow.ms), at: duration(slow.tMs) });
+  return t("scatter.text", { n: count(rows.length), kind: g ? groupName(g) : "—", ms: duration(slow.ms), at: moment(slow.tMs) });
 }
 
 /** Whether larger requests took longer: how many are drawn, and how long the largest of them took. */
@@ -233,7 +239,7 @@ export function failuresSaid(s: Signals, range?: [number, number] | null, of: Si
   }
   const again = retries > 0 ? t("failures.retried", { n: count(retries) }) : "";
   if (n === 0) return [t("signal.noErrors"), again].filter(Boolean).join("; ");
-  const when = first === last ? t("failures.at", { t: duration(slotMs(s, first)) }) : t("failures.between", { a: duration(slotMs(s, first)), b: duration(slotMs(s, last + 1)) });
+  const when = first === last ? t("failures.at", { t: moment(slotMs(s, first)) }) : t("failures.between", { a: moment(slotMs(s, first)), b: moment(slotMs(s, last + 1)) });
   // what they were: one answer, or every one sonde's own (the statuses are of the whole, or of the stretch reckoned)
   // (a 2xx whose body was an `<Error>` failed too: it is named by its code)
   const failing = of.statuses.filter((x) => x.status === null || (x.status >= 400 && x.status !== 404) || (x.status < 300 && x.code != null));
@@ -243,7 +249,7 @@ export function failuresSaid(s: Signals, range?: [number, number] | null, of: Si
   const said = what ? t(n === 2 ? "failures.textBoth" : "failures.textAll", { n: count(n), what, when }) : t("failures.text", { n: count(n), when });
   // most of them in one burst, narrower than their spread: named, with when and how long it lasted
   const burst = failureBurst(s, range);
-  const bursted = burst ? t("failures.burst", { k: count(burst.n), t: duration((burst.to - burst.from + 1) * s.binMs), at: duration(slotMs(s, burst.from)) }) : "";
+  const bursted = burst ? t("failures.burst", { k: count(burst.n), t: duration((burst.to - burst.from + 1) * s.binMs), at: moment(slotMs(s, burst.from)) }) : "";
   // of the whole run, where Rust counted them (34.7): the time the failures took, and why requests got no answer
   const took = !range && (all.failedMs ?? 0) > 0 ? t("signal.failedTook", { t: duration(all.failedMs!) }) : "";
   const causes = !range ? transportSaid(of) : "";
@@ -304,7 +310,7 @@ export function errorRateSaid(s: Signals, range?: [number, number] | null): stri
   if (failed === 0) return t("signal.noErrors");
   // a handful has no rate worth drawing: how many of how many
   if (all < FEW) return t("errorRate.textFew", { n: count(failed), of: count(all) });
-  return t("errorRate.text", { pct: percent(failed / Math.max(all, 1)), peak: percent(worst.share), at: duration(slotMs(s, worst.i)) });
+  return t("errorRate.text", { pct: percent(failed / Math.max(all, 1)), peak: percent(worst.share), at: moment(slotMs(s, worst.i)) });
 }
 
 /** The run's answers, one row a status: a failed answer that came with S3's code and the same status that came with
@@ -372,7 +378,7 @@ export function costTimeSaid(p: Profile, range?: [number, number] | null): strin
     if (of(i) > of(peak)) peak = i;
   }
   const c = p.cost.currency;
-  const args = { req: cost(req, c), xfer: cost(xfer, c), store: cost(store, c), at: duration(slotMs(p, peak)) };
+  const args = { req: cost(req, c), xfer: cost(xfer, c), store: cost(store, c), at: moment(slotMs(p, peak)) };
   return t(p.cost.transfer?.egress === "unknown" ? "costTime.textIf" : "costTime.text", args);
 }
 
@@ -384,7 +390,7 @@ export function heatSaid(p: Profile, range?: [number, number] | null): string {
   }
   const cell = p.heat.filter((c) => c.bin >= range[0] && c.bin <= range[1]).reduce<Profile["heat"][number] | null>((m, c) => (!m || c.n > m.n ? c : m), null);
   const prefix = cell ? p.prefixes[cell.prefix]?.prefix : null;
-  return cell && prefix ? t("heat.textAt", { prefix, n: count(cell.n), at: duration(slotMs(p, cell.bin)) }) : "";
+  return cell && prefix ? t("heat.textAt", { prefix, n: count(cell.n), at: moment(slotMs(p, cell.bin)) }) : "";
 }
 
 /** Which prefixes were slow or failed (of the stretch shown): the slowest cell's prefix, its p95 and when (of a cell
@@ -398,7 +404,7 @@ export function prefixLatencySaid(p: Profile, range?: [number, number] | null): 
   const told = cells.filter((c) => c.n >= 3);
   const pool = told.length ? told : cells;
   const worst = pool.reduce((m, c) => (c.p95Ms! > m.p95Ms! ? c : m), pool[0]);
-  const slow = t("prefixLatency.text", { prefix: name(worst.prefix), p95: duration(worst.p95Ms!), at: duration(slotMs(p, worst.bin)) });
+  const slow = t("prefixLatency.text", { prefix: name(worst.prefix), p95: duration(worst.p95Ms!), at: moment(slotMs(p, worst.bin)) });
   // each kind of trouble, its count and the prefix that had most of it
   const most = (k: "failed" | "throttled") => {
     const by = new Map<number, number>();
@@ -549,5 +555,5 @@ export function kindRates(p: Profile, domainMs?: [number, number] | null, max = 
 export function kindsSaid(p: Profile, domainMs?: [number, number] | null, /** the kinds' rates, reckoned once already */ kinds?: KindRate[]): string {
   let best: { name: string; p95: number; tMs: number } | null = null;
   for (const k of kinds ?? kindRates(p, domainMs)) for (const r of k.rows) if (!best || r.p95 > best.p95) best = { name: k.name, p95: r.p95, tMs: r.tMs };
-  return best ? t("kinds.text", { kind: best.name, p95: duration(best.p95), at: duration(best.tMs) }) : "";
+  return best ? t("kinds.text", { kind: best.name, p95: duration(best.p95), at: moment(best.tMs) }) : "";
 }

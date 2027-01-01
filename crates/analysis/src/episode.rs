@@ -611,7 +611,7 @@ pub(crate) fn end_of(r: &Record) -> DateTime<Utc> {
     r.time + Duration::microseconds(r.latency_us())
 }
 
-fn refused(r: &Record) -> bool {
+pub(crate) fn refused(r: &Record) -> bool {
     r.response_headers()
         .iter()
         .any(|h| h.name.eq_ignore_ascii_case("x-sonde-proxy"))
@@ -2715,11 +2715,27 @@ pub fn traces_of(
     of_header(header, traces(records, episodes))
 }
 
+/// Whether a finding is of requests that failed for good (`obs.failed`).
+fn is_failed(o: &Observation) -> bool {
+    (o.phrases.first()).is_some_and(|p| crate::profile::kind_of_phrase(p.key) == "obs.failed")
+}
+
 fn of_header(header: &crate::run::RunHeader, mut out: Vec<Observation>) -> Vec<Observation> {
     // a checksum AWS refused is no checksum it does not take (a lean
     // record keeps no URL: the run's store says it)
     if crate::profile::is_aws(&header.url) {
         out.retain(|o| o.phrases.first().is_none_or(|p| p.key != "obs.checksum"));
+    }
+    // a program that ended with an error said itself that it failed (56.0)
+    match header.program_exit {
+        Some(0) => {
+            for o in out.iter_mut().filter(|o| is_failed(o)) {
+                o.phrases.push(p("obs.failed.went", &[]));
+                o.text = crate::phrase::en(&o.phrases);
+            }
+        }
+        Some(_) => out.retain(|o| !is_failed(o)),
+        None => {}
     }
     // where the program's folder sets each engine setting now
     crate::engines::locate_all(&mut out, header.cwd.as_deref());
@@ -2757,8 +2773,8 @@ fn of_header(header: &crate::run::RunHeader, mut out: Vec<Observation>) -> Vec<O
                     ),
                 ],
             );
-            o.text = phrase.en();
-            o.phrases = vec![phrase];
+            o.phrases[0] = phrase;
+            o.text = crate::phrase::en(&o.phrases);
             o.fixes = crate::fixes::rekeyed(std::mem::take(&mut o.fixes), "obs.throttled.rate");
             o.identity = crate::profile::finding_identity(o);
             o.kind = crate::profile::kind_of(&o.identity).to_string();

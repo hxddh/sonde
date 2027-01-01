@@ -318,8 +318,10 @@ fn the_catalogue_holds_every_fix_and_names_each_once() {
         ] {
             for rewritten in [false, true] {
                 let rs: Vec<&reqlog::Record> = rs.iter().collect();
-                for rounds in [false, true] {
-                    for f in sonde_analysis::fixes::for_finding(key, &rs, rewritten, rounds) {
+                for (aged, rounds) in [(false, false), (false, true), (true, false)] {
+                    let fixes =
+                        sonde_analysis::fixes::for_finding(key, &rs, rewritten, aged, rounds);
+                    for f in fixes {
                         assert!(codes.contains(f.code.as_ref()), "{key}: {}", f.code);
                     }
                 }
@@ -1259,6 +1261,16 @@ fn boto3_reads_kept_are_read_once_and_again_after_the_programs_own_write() {
             "{PY_CLIENT}\ns3 = S3({{\"conf\": b\"one\"}})\n{}\nassert {read} == b\"one\" and {read} == b\"one\"\nassert len(s3.sent) == 1, s3.sent\n",
             fix(&format!("{id}/python"))
         );
+        // kept for a minute: read again once it is past
+        if id == "obs.hot" {
+            let aged = format!(
+                "{PY_CLIENT}\ns3 = S3({{\"conf\": b\"one\"}})\n{}\nassert {read} == b\"one\" and {read} == b\"one\"\nassert len(s3.sent) == 1, s3.sent\nnow = time.monotonic()\ntime.monotonic = lambda: now + 61\ns3.objects[\"conf\"] = b\"two\"\nassert {read} == b\"two\" and {read} == b\"two\"\nassert len(s3.sent) == 2, s3.sent\n",
+                fix("obs.hot[aged]/python")
+            );
+            if let Some(r) = python("boto3's reads kept a minute", &aged) {
+                assert!(r.ok, "{}\n{aged}", r.said);
+            }
+        }
         // written by the program between its reads: the copy is dropped
         // with the write, and the read after it is the store's
         let rewritten = format!(
@@ -1522,6 +1534,15 @@ fn js_reads_kept_are_read_once_and_again_after_the_programs_own_write() {
             "{JS_CLIENT}\ns3.objects.set(\"conf\", \"one\");\n{}\nassert.equal({got}, \"one\");\nassert.equal({got}, \"one\");\nassert.equal(s3.sent.length, 1);\n",
             fix(&format!("{id}/js"))
         );
+        if id == "obs.hot" {
+            let aged = format!(
+                "{JS_CLIENT}\ns3.objects.set(\"conf\", \"one\");\n{}\nassert.equal({got}, \"one\");\nassert.equal({got}, \"one\");\nassert.equal(s3.sent.length, 1);\nconst now = performance.now();\nperformance.now = () => now + 61_000;\ns3.objects.set(\"conf\", \"two\");\nassert.equal({got}, \"two\");\nassert.equal({got}, \"two\");\nassert.equal(s3.sent.length, 2);\n",
+                fix("obs.hot[aged]/js")
+            );
+            if let Some(r) = node("JavaScript's reads kept a minute", &aged) {
+                assert!(r.ok, "{}\n{aged}", r.said);
+            }
+        }
         let rewritten = format!(
             "{JS_CLIENT}\ns3.objects.set(\"conf\", \"one\").set(\"other\", \"x\");\n{}\nassert.equal({got}, \"one\");\nassert.equal({got}, \"one\");\nassert.equal(s3.sent.length, 1);\nawait write(\"other\", \"y\");\nassert.equal({got}, \"one\");\nassert.equal(s3.sent.length, 2);\nawait write(\"conf\", \"two\");\nassert.equal({got}, \"two\", \"a stale read after the program's own write\");\nassert.equal({got}, \"two\");\nassert.equal(s3.sent.length, 4);\n",
             fix(&format!("{id}[rewritten]/js"))

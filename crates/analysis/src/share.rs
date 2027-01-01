@@ -261,9 +261,11 @@ pub fn write_run_json(
     // the findings as the app shows a run's: its plan of diagnoses, ranked by the time they save, and where the
     // program's time went
     let summary = crate::summary::summarize_run(&s.records, &s.header);
-    let profile = crate::profile::profile(&s.records, prices);
+    let mut profile = crate::profile::profile(&s.records, prices);
+    profile.of_header(&s.header, &s.records);
     let timed = !s.header.whole_seconds;
     let mut observations = crate::episode::observations_of(&s.header, &s.records, &eps);
+    profile.slowed = crate::detect::slower::drawn(&s.records, &observations);
     let reckoning = crate::fixes::Reckoning::of(&s.records, &profile, timed).on(&s.header);
     crate::fixes::rank_by_saving(&mut observations, &reckoning);
     let month = crate::month::month(
@@ -828,6 +830,7 @@ mod tests {
                 scenario: None,
                 trial_of: None,
                 whole_seconds: false,
+                logged_from: None,
                 latency_ms: None,
                 path_style: false,
                 ca_file: None,

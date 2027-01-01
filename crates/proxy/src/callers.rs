@@ -129,7 +129,29 @@ pub fn caller(r: &Record) -> Option<String> {
     frames(r)
         .into_iter()
         .next()
-        .or_else(|| r.requester().map(str::to_string))
+        .or_else(|| r.requester().map(|r| role_of(r).to_string()))
+}
+
+/// Who a log's requester is: of a role assumed, the role, not the session
+/// (`…:assumed-role/web/i-0abc` is `…:assumed-role/web`): a fleet's machines
+/// and pods are one sender, each a session of its own (55.0 said seven).
+pub fn role_of(requester: &str) -> &str {
+    match requester.find(":assumed-role/") {
+        Some(at) => {
+            let role = at + ":assumed-role/".len();
+            let end = requester[role..].find('/');
+            end.map_or(requester, |e| &requester[..role + e])
+        }
+        None => requester,
+    }
+}
+
+/// A log's requester as a sentence names it: the role's or the user's own
+/// name (`web` of `arn:aws:sts::1234…:assumed-role/web`); a line of a
+/// program, a service, as it is.
+pub fn named(who: &str) -> &str {
+    let own = who.strip_prefix("arn:").and_then(|arn| arn.split_once('/'));
+    own.map_or(who, |(_, name)| name)
 }
 
 /// The place that called the one that sent `r`, when that one is a

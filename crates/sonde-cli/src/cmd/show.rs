@@ -1078,13 +1078,9 @@ pub(super) fn since_json(
                 s.truncate(MOST_STEPS);
             }
         }
-        for s in c
-            .get_mut("steps")
-            .and_then(|s| s.as_array_mut())
-            .into_iter()
-            .flatten()
-        {
-            if let Some(s) = s.as_object_mut() {
+        for k in ["steps", "senders"] {
+            let of = c.get_mut(k).and_then(|s| s.as_array_mut());
+            for s in of.into_iter().flatten().filter_map(|s| s.as_object_mut()) {
                 s.remove("phrases");
             }
         }

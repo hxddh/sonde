@@ -389,7 +389,7 @@ pub struct Limit {
     /// The next one, when it is near (no one limit stands out).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub second: Option<&'static str>,
-    /// With `unknown`: `untimed`, `nothing`. With `failed`, every request
+    /// With `unknown`: `untimed`, `several`, `nothing`. With `failed`, every request
     /// failed ([`every_failed`]): `unreachable`, `refused`, `keysRefused`,
     /// `noBucket`, `allFailed`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -504,8 +504,18 @@ pub(crate) fn limit(
         return None;
     }
     let wall_ms = summary.wall_ms().max(profile.in_flight_ms);
-    let (Some(orders), false, true) = (orders, header.whole_seconds, profile.timed) else {
-        let t = p("limit.untimed", &[]);
+    // several services' requests (a trace, a log): no one program's time
+    let several = crate::program::several(header, records);
+    let known = !header.whole_seconds && profile.timed && several.is_none();
+    let (Some(orders), true) = (orders, known) else {
+        let why = match several {
+            Some(_) if !header.whole_seconds && profile.timed => "several",
+            _ => "untimed",
+        };
+        let t = match (why, several) {
+            ("several", Some(n)) => p("limit.several", &[("n", n.to_string())]),
+            _ => p("limit.untimed", &[]),
+        };
         let phrases: Vec<Phrase> = std::iter::once(t)
             .chain(crate::episode::expired_note(records, header))
             .collect();
@@ -515,7 +525,7 @@ pub(crate) fn limit(
             ms: 0.0,
             wall_ms,
             second: None,
-            why: Some("untimed"),
+            why: Some(why),
             parts: Parts::default(),
             basis: DERIVED,
             text: crate::phrase::en(&phrases),

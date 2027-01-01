@@ -12,7 +12,7 @@
 
 import { batch, cleanup, computed, effect, type JSX, List, type ListRef, resource, Scroll, type ScrollRef, signal, Text, untracked, View, type ViewRef } from "nsh";
 import { t } from "../i18n";
-import { bytes, costColumn, count, duration, percent } from "../format";
+import { bytes, costColumn, count, duration, moment, percent } from "../format";
 import { FEW, handful, kindStats, type SignalId, signalsOf } from "../signals";
 import { type Range, slicesOf } from "../range";
 import type { ChartRows } from "../csv";
@@ -22,7 +22,7 @@ import { isFolded, setFolded } from "./sizes";
 import { Icon } from "./icon";
 import { diagnosesOf, findingMarks, headOf, runMs, StatusMark } from "./runview";
 import { observationText, say } from "../phrases";
-import { SPLIT_TONE, hasLineage, lineageLegend, lineageSaid, LineageRows, CallPaths, Expected, expectedRows, expectedSaid, familyOf, hasPaths, movedSteps, pathsSaid, pickedName, StepByStep, stateLegend, stepsSaid, WholeRun, wholeSaid, placeOf, BytesOverTime, Chains, Chart, REASON, began, sizesSaid, throughputSaid, chainsSaid, prefixSaid, timelineSaid, lanesSaid, bytesSaid, groupsSaid, latencySaid, heatLatencySaid, scatterSaid, sizeSaid, spentSaid, distSaid, failuresSaid, errorRateSaid, statusesSaid, costSaid, costTimeSaid, costTimeLegend, CostOverTime, heatSaid, flowsSaid, CostBy, Distribution, ErrorsOverTime, failureLegend, FirstByte, timed, Flows, focusOf, HALF, hasTail, Heat, Lanes, LatencyBand, type LegendItem, PrefixUse, requestsOf, RequestScatter, RunShape, shapeSentence, Sizes, Throughput, TimeSpent, ChartNote, LatencyHeat, PLOT, SHAPE, TICK_ROOM, faultMoments, latencyLegend, shapeLegend, ErrorRate, TrialOverClean, trialLegend, bytesLegend, sizesLegend, sliceAt, slotMs, heatLegend, trialSaid, KindsOverTime, kindRates, kindsLegend, kindsSaid, statusRows, hasTimeline, TimeSplit, splitRows, splitSaid, splitLegend, FixSavings, savingRows, savingSaid, Saturation, saturationOf, saturationSaid, saturationLegend, PrefixLatency, prefixLatencySaid, prefixLatencyLegend, failureBurst, type Picked, Layers, operationsSaid, layersSaid, hasLayers, CriticalPath, criticalLegend, criticalSaid, hasCritical, hasRetries, hasUsed, Resources, RetryChains, retriesLegend, retriesSaid, DataFlow, dataLegend, dataSaid, hasData, hasOrder, OrderRounds, orderLegend, orderSaid, PublishOrder, hasPublishing, publishingLegend, publishingSaid, KeyOrigins, hasOrigins, originsLegend, originsSaid, Arrivals, cameLegend, cameSaid, hasCame, hasPremises, hasTaken, hasWindows, PremisesList, premisesSaid, TakenUsed, takenLegend, takenRows, takenSaid, Windows, windowsLegend, windowsSaid, AfterFailures, aftermathLegend, aftermathSaid, hasAftermath, hasOver, overLegend, overSaid, WroteOver, LivesPart, hasHistory, historyLegend, historySaid, usedSaid, OperationKinds, tellingKinds, Growing, growing, growthSaid, growthLegend, atStoreSplit } from "./plots";
+import { SPLIT_TONE, hasLineage, lineageLegend, lineageSaid, LineageRows, CallPaths, Expected, expectedRows, expectedSaid, familyOf, hasPaths, movedSteps, pathsSaid, pickedName, StepByStep, stateLegend, stepsSaid, WholeRun, wholeSaid, placeOf, BytesOverTime, Chains, Chart, REASON, began, sizesSaid, throughputSaid, chainsSaid, prefixSaid, timelineSaid, lanesSaid, bytesSaid, groupsSaid, latencySaid, heatLatencySaid, scatterSaid, sizeSaid, spentSaid, distSaid, failuresSaid, errorRateSaid, statusesSaid, costSaid, costTimeSaid, costTimeLegend, CostOverTime, heatSaid, flowsSaid, CostBy, Distribution, ErrorsOverTime, failureLegend, FirstByte, overlaps, timed, Flows, focusOf, HALF, hasTail, Heat, Lanes, LatencyBand, type LegendItem, PrefixUse, requestsOf, RequestScatter, RunShape, shapeSentence, Sizes, Throughput, TimeSpent, ChartNote, LatencyHeat, PLOT, SHAPE, TICK_ROOM, faultMoments, latencyLegend, shapeLegend, ErrorRate, TrialOverClean, trialLegend, bytesLegend, sizesLegend, sliceAt, slotMs, heatLegend, trialSaid, KindsOverTime, kindRates, kindsLegend, kindsSaid, statusRows, hasTimeline, TimeSplit, splitRows, splitSaid, splitLegend, FixSavings, savingRows, savingSaid, Saturation, saturationOf, saturationSaid, saturationLegend, PrefixLatency, prefixLatencySaid, prefixLatencyLegend, failureBurst, type Picked, Layers, operationsSaid, layersSaid, hasLayers, CriticalPath, criticalLegend, criticalSaid, hasCritical, hasRetries, hasUsed, Resources, RetryChains, retriesLegend, retriesSaid, DataFlow, dataLegend, dataSaid, hasData, hasOrder, OrderRounds, orderLegend, orderSaid, PublishOrder, hasPublishing, publishingLegend, publishingSaid, KeyOrigins, hasOrigins, originsLegend, originsSaid, Arrivals, cameLegend, cameSaid, hasCame, hasPremises, hasTaken, hasWindows, PremisesList, premisesSaid, TakenUsed, takenLegend, takenRows, takenSaid, Windows, windowsLegend, windowsSaid, AfterFailures, aftermathLegend, aftermathSaid, hasAftermath, hasOver, overLegend, overSaid, WroteOver, LivesPart, hasHistory, historyLegend, historySaid, usedSaid, OperationKinds, tellingKinds, Growing, growing, growthSaid, growthLegend, atStoreSplit } from "./plots";
 
 /** How far the board scrolls before it is away from its top, and how near the top it is back (points). */
 const AWAY = 48;
@@ -88,7 +88,7 @@ function Statuses(props: { signals: Signals; /** the answer chosen, and a press 
     const i = s ? all().findIndex((x) => x.status === s.status && (x.code ?? null) === (s.code ?? null)) : -1;
     return i < 0 ? null : i;
   };
-  const at = (ms: number) => `+${duration(ms)}`;
+  const at = (ms: number) => moment(ms);
   const span = (x: Signals["statuses"][number]) => (!props.signals.timed ? "—" : x.count > 1 ? `${at(x.firstMs)} – ${at(x.lastMs)}` : at(x.firstMs));
   const called = (x: Signals["statuses"][number]) => x.code ?? (x.status === null ? t("statuses.noAnswer") : (REASON[x.status] ?? t("statuses.unnamed")));
   const injected = () => all().some((x) => x.injected > 0);
@@ -262,7 +262,7 @@ function GroupMenu(props: { by: GroupBy; onBy: (by: GroupBy) => void }) {
 function ByKind(props: { view: Pick<RunView, "summary" | "profile">; selected?: string | null; onSelect?: (kind: string | null) => void }) {
   const rows = (): GroupRow[] => {
     const groups = props.view.profile.groups;
-    const timed = props.view.profile.timed !== false;
+    const known = overlaps(props.view.profile);
     return kindStats(props.view).map((o) => {
       const mine = groups.filter((g) => g.kind === o.kind);
       return {
@@ -273,7 +273,7 @@ function ByKind(props: { view: Pick<RunView, "summary" | "profile">; selected?: 
         p95Ms: o.p95Ms,
         p99Ms: o.p99Ms,
         few: o.few,
-        waitingShare: timed && mine.length ? mine.reduce((n, g) => n + g.share, 0) : null,
+        waitingShare: known && mine.length ? mine.reduce((n, g) => n + g.share, 0) : null,
         cost: mine.length ? mine.reduce((n, g) => n + g.cost, 0) : null,
       };
     });
@@ -360,21 +360,22 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
     return z && h && h.at[0] === z[0] && h.at[1] === z[1] ? h.of : null;
   };
   /** what the charts not over time read: the stretch's requests, or the run's */
-  const pa = () => sel()?.profile ?? p();
+  const pa = () => (sel() ? { ...sel()!.profile, wholeSeconds: p().wholeSeconds } : p());
   const sa = () => sel()?.signals ?? sig();
   const va = () => (sel() ? { summary: sel()!.summary, profile: sel()!.profile } : props.view);
   /** a chart reckoned for the stretch says which; a shared page, which reckons none, says it is of the whole run */
   const ofStretch = () => {
     const z = stretchMs();
     if (!z) return "";
-    return props.stretchOf ? t("time.ofStretch", { a: duration(z[0]), b: duration(z[1]) }) : t("time.ofWhole");
+    return props.stretchOf ? t("time.ofStretch", { a: moment(z[0]), b: moment(z[1]) }) : t("time.ofWhole");
   };
   const noneHeld = () => (sel() && sel()!.summary.requests === 0 ? t("plots.noneInStretch") : null);
   // the charts over time, zoomed: the stretch's own profile and signals, its slices its own (finer: real detail, not
   // the run's few wide slices), once reckoned; until then, and on a shared page (which reckons none), the
   // run's slices over the stretch
   const fine = () => (zoom() && sel() && sel()!.summary.requests > 0 ? sel() : null);
-  const zp = () => fine()?.profile ?? p();
+  // (a stretch's own is reckoned of its requests: what the log is, and which folder slowed, is the run's)
+  const zp = () => (fine() ? { ...fine()!.profile, clockFrom: p().clockFrom, wholeSeconds: p().wholeSeconds, slowed: p().slowed } : p());
   const zs = () => fine()?.signals ?? sig();
   /** the zoom, as slices of what the charts over time draw: none once they draw the stretch's own */
   const zr = () => (fine() ? null : zoom());
@@ -789,7 +790,7 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
       when: () => shaped(),
       title: () => t("timeline.title"),
       // what the slices shown hold; a first slice pressed asks where to end
-      text: () => [timelineSaid(zp(), zr()), zoomFrom() !== null ? t("timeline.zoomFrom", { t: duration((zoomFrom() ?? 0) * p().binMs) }) : ""].filter(Boolean).join(" · "),
+      text: () => [timelineSaid(zp(), zr()), zoomFrom() !== null ? t("timeline.zoomFrom", { t: moment((zoomFrom() ?? 0) * p().binMs) }) : ""].filter(Boolean).join(" · "),
       how: () => t("timeline.hint"),
       action: () => (
         <If when={zoomFrom() !== null || (stretch() && !props.onStretch)}>
@@ -809,7 +810,7 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
       group: "traffic",
       zooms: true,
       testID: "lanes-chart",
-      when: () => timed(p()) && p().samples.length > 1,
+      when: () => overlaps(p()) && p().samples.length > 1,
       title: () => t("lanes.title"),
       // above what a run keeps of its requests, the lanes are of a sample: said in the sentence, as the scatter's
       text: () => `${lanesSaid(zp(), zoomMs(), fine() ? null : sig())}${overlapped() ? sampled() : ""}`,
@@ -836,7 +837,7 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
       group: "traffic",
       zooms: true,
       testID: "saturation-chart",
-      when: () => overTime() && !few() && overlapped() && saturationOf(p(), false).points.length >= 6,
+      when: () => overTime() && overlaps(p()) && !few() && overlapped() && saturationOf(p(), false).points.length >= 6,
       title: () => t("saturation.title"),
       text: () => saturationSaid(saturation()),
       how: () => t("saturation.hint"),
@@ -987,7 +988,7 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
       id: "spent",
       group: "latency",
       stretched: true,
-      when: () => timed(p()),
+      when: () => overlaps(p()),
       title: () => t("profile.spentTitle"),
       text: () => spentSaid(pa()),
       how: () => t("profile.spentHint"),
@@ -1140,7 +1141,7 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
   const said = (c: ChartSpec) => {
     const text = c.text?.();
     const z = zoomMs();
-    const stretch = c.stretched ? ofStretch() : c.zooms && z ? t("time.ofStretch", { a: duration(z[0]), b: duration(z[1]) }) : "";
+    const stretch = c.stretched ? ofStretch() : c.zooms && z ? t("time.ofStretch", { a: moment(z[0]), b: moment(z[1]) }) : "";
     return stretch ? (text ? `${text} · ${stretch}` : stretch) : text;
   };
   // the groups that have a chart to show, each with its charts

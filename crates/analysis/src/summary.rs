@@ -316,6 +316,14 @@ impl Summary {
     }
 }
 
+/// How long before an import's own requests the first it holds is
+/// ([`crate::run::RunHeader::logged_from`]), in ms.
+pub fn carried_ms(records: &[Record], header: &crate::run::RunHeader) -> Option<f64> {
+    let first = records.iter().map(|r| r.time).min()?;
+    let ms = (header.logged_from? - first).num_microseconds()? as f64 / 1000.0;
+    (ms > 0.0).then_some(ms)
+}
+
 /// [`summarize`], with the program's time from the run's header.
 pub fn summarize_run(records: &[Record], header: &crate::run::RunHeader) -> Summary {
     let mut s = summarize(records);
@@ -324,6 +332,9 @@ pub fn summarize_run(records: &[Record], header: &crate::run::RunHeader) -> Summ
         let first = records.iter().map(|r| r.time).min()?;
         Some(((first - start).num_microseconds()? as f64 / 1000.0).max(0.0))
     });
+    if let Some(carried) = carried_ms(records, header) {
+        s.seconds = (s.seconds - carried / 1000.0).max(0.0);
+    }
     s
 }
 

@@ -492,6 +492,33 @@ pub struct Profile {
     /// Whether the requests' times are known: a CloudTrail file has none, and
     /// what took how long is not said of it.
     pub timed: bool,
+    /// An import's: when its axis begins (0 ms), by its log's clock. Its
+    /// moments are said by the clock, not from a start no one saw (56.0).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clock_from: Option<chrono::DateTime<chrono::Utc>>,
+    /// Its requests' times are to the second
+    /// ([`crate::run::RunHeader::whole_seconds`]): how many were in flight at
+    /// once, and the waiting, are not known (56.0).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub whole_seconds: bool,
+    /// The folders a log's findings say got slower, drawn (56.0).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub slowed: Vec<crate::detect::slower::Slowed>,
+}
+
+impl Profile {
+    /// Takes from its run's header what its records do not say.
+    pub fn of_header(&mut self, header: &crate::run::RunHeader, records: &[Record]) {
+        self.whole_seconds = header.whole_seconds;
+        if crate::program::is_import(header.command.as_deref()) {
+            self.clock_from = records.iter().map(|r| r.time).min();
+        }
+        // (its own requests', without the time before them of an upload the
+        // import before left open)
+        if let Some(carried) = crate::summary::carried_ms(records, header) {
+            self.wall_ms = (self.wall_ms - carried).max(0.0);
+        }
+    }
 }
 
 /// Requests made one at a time, each starting once the one before ended
@@ -1696,6 +1723,9 @@ pub fn profile_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
         callers: Vec::new(),
         callers_cut: false,
         timed: false,
+        clock_from: None,
+        whole_seconds: false,
+        slowed: Vec::new(),
     };
     let Some(tl) = Timeline::from_origin(records, origin_us) else {
         return empty;
@@ -2136,6 +2166,9 @@ pub fn profile_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
         p95_ms: q(0.95),
         p99_ms: q(0.99),
         timed,
+        clock_from: None,
+        whole_seconds: false,
+        slowed: Vec::new(),
     }
 }
 
@@ -2304,6 +2337,10 @@ pub struct RunChange {
     /// are known (37.0).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<(crate::depth::Parts, crate::depth::Parts)>,
+    /// Of two imports: each sender, folder and kind of request that changed,
+    /// what matters most first (56.0).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub senders: Vec<crate::senders::SenderChange>,
 }
 
 /// What a run leaves in the store that the run before did not, and the
@@ -2971,6 +3008,8 @@ pub fn kind_of_phrase(key: &str) -> &str {
 /// The kinds of finding, as an identity begins (`obs.hot` of `obs.hot|b/k`):
 /// what `[check.findings]` reason may name.
 pub const FINDING_KINDS: &[&str] = &[
+    "obs.failed",
+    "obs.slower",
     "obs.commits",
     "obs.relog",
     "obs.unfinished",
@@ -3443,6 +3482,8 @@ pub struct Run {
     pub went: Vec<crate::whole::Went>,
     /// Its program's time from its start to its exit.
     pub whole_ms: Option<f64>,
+    /// An import's requests by who sent them where.
+    pub senders: Option<crate::senders::Senders>,
 }
 
 impl Run {
@@ -3522,6 +3563,7 @@ impl Run {
             left: Default::default(),
             went: Vec::new(),
             whole_ms: None,
+            senders: None,
             program_ms: None,
             sdk: None,
             checksums: BTreeSet::new(),
@@ -3608,6 +3650,7 @@ impl Run {
             left: crate::left::left(records, &[]),
             went: Vec::new(),
             whole_ms: None,
+            senders: None,
             program_ms: None,
             sdk: sonde_proxy::callers::sdk_of(records),
             checksums: checksums_sent(records),
@@ -3622,10 +3665,12 @@ impl Run {
     /// ([`crate::run::compared_ms`]: from its first request), and whether its
     /// store is AWS.
     pub fn of_header(&mut self, header: &crate::run::RunHeader, records: &[Record]) {
+        self.profile.whole_seconds = header.whole_seconds;
         self.program_ms = crate::run::compared_ms(header, records);
         self.whole_ms = header.program_ms;
         self.aws = Some(is_aws(&header.url));
         self.parts = crate::depth::compared_parts(records, &self.profile, header);
+        self.senders = crate::senders::Senders::of(header, records, self.profile.wall_ms);
     }
 
     /// Gives each of its findings the name the run before (`before`) gave
@@ -3990,7 +4035,7 @@ pub fn compare_runs(a: &Run, b: &Run) -> RunChange {
         within_noise: false,
         again_ms: None,
         tolerance: None,
-        waiting_known: true,
+        waiting_known: !pa.whole_seconds && !pb.whole_seconds,
         steps: match a.went.is_empty() || b.went.is_empty() {
             true => Vec::new(),
             false => crate::whole::steps(&a.went, &b.went),
@@ -4004,6 +4049,10 @@ pub fn compare_runs(a: &Run, b: &Run) -> RunChange {
         }),
         calibration: None,
         limit: a.parts.zip(b.parts),
+        senders: match (&a.senders, &b.senders) {
+            (Some(x), Some(y)) => x.against(y),
+            _ => Vec::new(),
+        },
     }
 }
 

@@ -102,7 +102,13 @@ pub(super) fn serial(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>)
             let poll = r.status == Some(404) && !asked.insert(place);
             let conditional = is_write(r)
                 && (header(r, "if-none-match").is_some() || header(r, "if-match").is_some());
-            if poll || conditional || paired.contains(&r.id) || claims.table.contains(&r.id) {
+            // (refused for what it is: at once it is refused as well, 56.0)
+            if poll
+                || conditional
+                || super::failed::refused(r)
+                || paired.contains(&r.id)
+                || claims.table.contains(&r.id)
+            {
                 continue;
             }
             asked.insert(place);
@@ -398,7 +404,7 @@ pub(crate) fn shape(r: &Record) -> String {
 /// A place in the code as a loop's identity names it: its file and
 /// function, its line taken out (`job.py:10 load` is `job.py load`); a
 /// place that is no `file:line` (an imported log's requester) as it is.
-fn unlined(place: &str) -> String {
+pub(crate) fn unlined(place: &str) -> String {
     // the line: the first `:` and digits followed by a space or the end
     // (a file's path may have a space in it: `lib/a b.py:7 f`)
     let b = place.as_bytes();

@@ -4,7 +4,7 @@
 import { computed, signal, Text, token, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Bar, Cell, Grid, Plot, PlotAxis, Rule, Sankey } from "nsh/base/plot";
-import { cost, count, duration, percent, costParts } from "../../format";
+import { cost, count, duration, moment, percent, costParts } from "../../format";
 import { t } from "../../i18n";
 import { nearestLimit } from "../../signals";
 import type { Profile, Signals } from "../../types";
@@ -181,7 +181,7 @@ export function Heat(props: { profile: Profile; range?: [number, number] | null 
   const max = () => p().heat.reduce((m, r) => Math.max(m, r.n), 1);
   const tip = () => {
     const r = hovered() === null ? null : rows()[hovered()!];
-    return r ? { title: whole(r.prefix), lines: [`+${duration(slotMs(p(), r.bin))} – +${duration(slotMs(p(), r.bin + 1))}`, t("runs.requestsN", { n: r.n })] } : null;
+    return r ? { title: whole(r.prefix), lines: [`${moment(slotMs(p(), r.bin))} – ${moment(slotMs(p(), r.bin + 1))}`, t("runs.requestsN", { n: r.n })] } : null;
   };
   const label = () => {
     const top = p().prefixes[0];
@@ -254,7 +254,7 @@ export function PrefixLatency(props: { profile: Profile; range?: [number, number
     return r
       ? {
           title: whole(r.prefix),
-          lines: [`+${duration(slotMs(p(), r.bin))} – +${duration(slotMs(p(), r.bin + 1))} · ${t("runs.requestsN", { n: r.n })}`, [`p95 ${duration(r.p95)}`, r.failed > 0 ? t("prefixLatency.failedN", { n: r.failed }) : "", r.throttled > 0 ? t("saturation.throttledN", { n: r.throttled }) : ""].filter(Boolean).join(" · ")],
+          lines: [`${moment(slotMs(p(), r.bin))} – ${moment(slotMs(p(), r.bin + 1))} · ${t("runs.requestsN", { n: r.n })}`, [`p95 ${duration(r.p95)}`, r.failed > 0 ? t("prefixLatency.failedN", { n: r.failed }) : "", r.throttled > 0 ? t("saturation.throttledN", { n: r.throttled }) : ""].filter(Boolean).join(" · ")],
         }
       : null;
   };
@@ -464,7 +464,7 @@ export function CostOverTime(props: { profile: Profile; range?: [number, number]
   const money = (v: number) => cost(v, currency());
   const tip = () => {
     const r = hovered() === null ? null : rows()[hovered()!];
-    return r ? { title: `+${duration(r.tMs)}`, lines: [`${t("costTime.requests")} ${money(r.requests)} · ${t(transferKey(p()))} ${money(r.transfer)}`, `${t("costTime.storage")} ${money(r.storage)}`] } : null;
+    return r ? { title: moment(r.tMs), lines: [`${t("costTime.requests")} ${money(r.requests)} · ${t(transferKey(p()))} ${money(r.transfer)}`, `${t("costTime.storage")} ${money(r.storage)}`] } : null;
   };
   const focused = () => (hovered() === null ? nearest(rows(), props.focus?.() ?? null) : null);
   return (

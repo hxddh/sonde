@@ -1960,7 +1960,7 @@ fn read(b: &Bucket, key: &str, q: &BTreeMap<String, String>, headers: &[(String,
     if let Some(e) = key_brought(&v, brought.as_deref()) {
         return e;
     }
-    let modified = v.time.to_rfc2822().replace("+0000", "GMT");
+    let modified = http_date(v.time);
     let since = |n: &str| {
         header(n)
             .and_then(|t| DateTime::parse_from_rfc2822(&t).ok())
@@ -2615,9 +2615,23 @@ pub fn builtin_server() -> Result<&'static DemoServer, String> {
         .map_err(|e| e.clone())
 }
 
+/// A time as HTTP writes it (RFC 9110's IMF-fixdate): its day in two digits,
+/// as S3 sends it. chrono's RFC 2822 has one before the tenth, and the AWS SDK
+/// for Rust refuses the answer for it: Daft and Icechunk failed on the built-in
+/// store on nine days of each month (56.0).
+fn http_date(t: DateTime<Utc>) -> String {
+    t.format("%a, %d %b %Y %H:%M:%S GMT").to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_time_of_the_first_days_of_a_month_has_two_digits() {
+        let t = "2027-01-01T09:05:07Z".parse().unwrap();
+        assert_eq!(super::http_date(t), "Fri, 01 Jan 2027 09:05:07 GMT");
+    }
 
     /// 38.0 answered `GET ?default-storage-class` with a listing, and a
     /// bucket not there with no word of those that are (39.0).

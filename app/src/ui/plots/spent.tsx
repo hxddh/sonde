@@ -4,7 +4,7 @@
 import { computed, signal, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Bar, Dot, Line, Plot, PlotAxis, PlotLabel, Rule } from "nsh/base/plot";
-import { cost, count, duration, percent, rate } from "../../format";
+import { cost, count, duration, moment, percent, rate } from "../../format";
 import { t } from "../../i18n";
 import { bytesRate } from "../../signals";
 import type { Limit, Parts, Profile, RunView, Tail } from "../../types";
@@ -350,7 +350,7 @@ export function Saturation(props: { saturation: Saturation; binMs: number; focus
   const hovered = signal<number | null>(null);
   const tip = () => {
     const q = hovered() === null ? null : s().points[hovered()!];
-    return q ? { title: `+${duration(q.tMs)}`, lines: [t("saturation.line", { n: count(Math.round(q.x * 10) / 10), rate: throughputOf(q.y, s().bytes) }), [t("runs.requestsN", { n: q.n }), q.throttled > 0 ? t("saturation.throttledN", { n: q.throttled }) : ""].filter(Boolean).join(" · ")] } : null;
+    return q ? { title: moment(q.tMs), lines: [t("saturation.line", { n: count(Math.round(q.x * 10) / 10), rate: throughputOf(q.y, s().bytes) }), [t("runs.requestsN", { n: q.n }), q.throttled > 0 ? t("saturation.throttledN", { n: q.throttled }) : ""].filter(Boolean).join(" · ")] } : null;
   };
   return (
     <Plot

@@ -3,7 +3,7 @@
 import { computed, signal, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Bar, Plot, PlotAxis, PlotLabel, Sankey } from "nsh/base/plot";
-import { bytes, count, duration, middle, percent } from "../../format";
+import { bytes, count, duration, logClock, middle, percent } from "../../format";
 import { t } from "../../i18n";
 import { say } from "../../phrases";
 import type { DataUsed, Became, OrderNeeded, Why } from "../../types";
@@ -55,12 +55,13 @@ export function dataGraph(d: DataUsed): { nodes: Node[]; links: Flow[] } {
     if (reads) add(folder, line(w.place), w.bytes, USE[w.as]);
     else add(line(w.place), folder, w.bytes, USE[w.as]);
   }
-  // a line that only reads, or only writes: the other end of it is the program
+  // a line that only reads, or only writes: the other end of it is the program (a log's: those who sent them)
+  const own = () => t(logClock() ? "data.callers" : "data.program");
   for (const place of new Set(moves.map((w) => w.place))) {
     const of = (side: Side) => moves.filter((w) => w.place === place && w.op === side).reduce((n, w) => n + w.bytes, 0);
     const [read, written] = [of("read"), of("write")];
-    if (!written) add(line(place), node("kept", { name: t("data.program"), what: t("data.kept"), stage: 2, own: true }), read, "used");
-    if (!read) add(node("made", { name: t("data.program"), what: t("data.made"), stage: 0, own: true }), line(place), written, "used");
+    if (!written) add(line(place), node("kept", { name: own(), what: t("data.kept"), stage: 2, own: true }), read, "used");
+    if (!read) add(node("made", { name: own(), what: t("data.made"), stage: 0, own: true }), line(place), written, "used");
   }
   return { nodes, links };
 }

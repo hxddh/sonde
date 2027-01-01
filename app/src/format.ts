@@ -1,7 +1,7 @@
 // Presentation helpers: sizes, dates, durations, money. Dates and counts
 // follow the app's language and the user's clock (12 or 24 hours).
 
-import { localeSettings } from "nsh";
+import { localeSettings, signal } from "nsh";
 import { now } from "./clock";
 import { lang, t } from "./i18n";
 
@@ -228,12 +228,28 @@ export function change(a: number, b: number): string {
   return r === 0 ? `${sign}<1%` : `${sign}${r}%`;
 }
 
+/** The import on screen: when its log begins, by its own clock, and how long it is (ms); null for a program's run, whose
+ * moments are said from its start. The run's header sets it (`RunHeader`); `moment`, `tick` and `cost` read it. */
+export const logClock = signal<{ from: number; wallMs: number } | null>(null);
+/** A moment of a log by its clock, in UTC as a log writes it: `12-09 12:34`, with seconds where the log is of an hour. */
+const byLog = (c: { from: number; wallMs: number }, ms: number): string => {
+  const iso = new Date(c.from + ms).toISOString();
+  const at = c.wallMs < 3_600_000 ? iso.slice(11, 19) : iso.slice(11, 16);
+  return c.wallMs < 24 * 3_600_000 ? at : `${iso.slice(5, 10)} ${at}`;
+};
+/** A moment in a run, in a sentence or a tooltip: from its start (`+230 ms`), a log's by its clock (`12-09 12:34 UTC`). */
+export const moment = (ms: number): string => (logClock() ? `${byLog(logClock()!, ms)} UTC` : ms < 0 ? `−${duration(-ms)}` : `+${duration(ms)}`);
+/** The same on an axis, where many stand in a row. */
+export const tick = (ms: number): string => (logClock() ? byLog(logClock()!, ms) : moment(ms));
+
 /** A cost as its figure and its unit apart: a run's requests often cost
  * thousandths of a cent, which read as a thousand runs' worth ("0.28" in
  * "USD per 1,000 runs"). Two costs in one unit can then be said with the
  * unit once. */
 export function costParts(v: number, currency: string): { figure: string; unit: string; per1000: boolean } {
   if (!Number.isFinite(v) || v < 0) return { figure: "—", unit: currency, per1000: false };
+  // (a log is no program's run: no "per 1,000 runs" of it)
+  if (v > 0 && v < 0.01 && logClock()) return { figure: small(v), unit: currency, per1000: false };
   if (v > 0 && v < 0.01) {
     const k = v * 1000;
     // two significant figures under one (0.010 beside 0.0078, never 0.01 beside it), else two decimals
@@ -249,7 +265,7 @@ export function costParts(v: number, currency: string): { figure: string; unit: 
  * one cost is written one way on a pane, never "<0.01" beside "0.0072". */
 export function costColumn(values: number[], currency: string): { unit: string; figures: string[] } {
   const top = Math.max(0, ...values.filter(Number.isFinite));
-  const per1000 = top > 0 && top < 0.01;
+  const per1000 = top > 0 && top < 0.01 && !logClock();
   const unit = per1000 ? t("cost.unitPerThousand", { cur: currency }) : currency;
   const figure = (v: number) => {
     if (!Number.isFinite(v) || v < 0) return "—";
@@ -273,6 +289,8 @@ export function cost(v: number, currency: string): string {
 export function clock(iso: string, precision: "m" | "s" | "ms" = "ms"): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
+  // (a log's, as its charts and findings say them)
+  if (logClock() && precision === "ms") return d.toISOString().slice(11, d.getUTCMilliseconds() ? 23 : 19);
   if (precision === "m") return hm(iso);
   const ss = p2(d.getSeconds());
   const s = dateFormat("seconds")?.format(d) ?? `${p2(d.getHours())}:${p2(d.getMinutes())}:${ss}`;

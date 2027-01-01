@@ -2,7 +2,7 @@
 
 import { computed, signal } from "nsh";
 import { Button as BaseButton } from "nsh/base";
-import { count, duration } from "../../format";
+import { count, duration, moment } from "../../format";
 import { t } from "../../i18n";
 import { say } from "../../phrases";
 import type { Evidence, Lineage, Why } from "../../types";
@@ -23,8 +23,8 @@ export const lineageLegend = (l: Lineage): LegendItem[] => [
 ];
 const staleOf = (o: Output) => o.inputs.reduce((least: number | null, i) => (i.staleMs === undefined ? least : Math.min(least ?? i.staleMs, i.staleMs)), null);
 const version = (n: number) => (n === 0 ? t("lineage.before") : t("lives.version", { n }));
-const inputSaid = (i: Output["inputs"][number]) => `${fileOf(i.key)} · ${version(i.version)}${i.staleMs === undefined ? "" : ` · ${t("lineage.staleAt", { at: duration(i.staleMs) })}`}`;
-const fateSaid = (o: Output) => t(`lineage.${o.fate}`, { at: o.toMs === undefined ? "" : `+${duration(o.toMs)}` });
+const inputSaid = (i: Output["inputs"][number]) => `${fileOf(i.key)} · ${version(i.version)}${i.staleMs === undefined ? "" : ` · ${t("lineage.staleAt", { at: moment(i.staleMs) })}`}`;
+const fateSaid = (o: Output) => t(`lineage.${o.fate}`, { at: o.toMs === undefined ? "" : moment(o.toMs) });
 
 /** An output a row, over the run's time: from the first thing read for it to its write, then for as long as it stood.
  * Red from when an input was replaced to the write, and for as long as what nothing ever read was there. */
@@ -48,7 +48,7 @@ export function LineageRows(props: { why: Why; picked: Picked | null; onPick: (p
   const hovered = signal<number | null>(null);
   const label = () => lineageSaid(l());
   return (
-    <If when={!textual()} else={<SimpleTable columns={[t("lineage.output"), t("lineage.inputs"), t("lineage.written"), t("lineage.became")]} end={[2]} rows={rows().map((o) => [o.key, o.inputs.map(inputSaid).join("; "), `+${duration(o.wroteMs)}`, fateSaid(o)])} />}>
+    <If when={!textual()} else={<SimpleTable columns={[t("lineage.output"), t("lineage.inputs"), t("lineage.written"), t("lineage.became")]} end={[2]} rows={rows().map((o) => [o.key, o.inputs.map(inputSaid).join("; "), moment(o.wroteMs), fateSaid(o)])} />}>
       <BaseButton
         testID="lineage-press"
         accessibilityLabel={label()}
@@ -113,7 +113,7 @@ export function EvidencePicture(props: { evidence: Evidence }) {
       return pieces(marks, "track", 0, most());
     }),
   );
-  const line = (m: Evidence["rows"][number]["marks"][number]) => `#${m.request} ${t(`evidence.${m.did}`)} · +${duration(m.fromMs)}${m.place ? ` · ${m.place}` : ""}`;
+  const line = (m: Evidence["rows"][number]["marks"][number]) => `#${m.request} ${t(`evidence.${m.did}`)} · ${moment(m.fromMs)}${m.place ? ` · ${m.place}` : ""}`;
   return (
     <If when={!textual()} else={<SimpleTable columns={[t("lives.object"), t("evidence.what")]} rows={props.evidence.rows.flatMap((r) => r.marks.map((m) => [r.on, line(m)]))} />}>
       <Rows

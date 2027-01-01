@@ -43,8 +43,41 @@ pub(super) fn throttled(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
         } else {
             info(phrase, ids)
         };
-        out.push(o.weigh(n, 0, total));
+        out.push(in_a_log(ctx, &throttled, o.weigh(n, 0, total)));
     }
+}
+
+/// A log's throttling with when it was, and whose and where most of it was
+/// (56.0: a log of four bursts at one job's folder said only how many).
+fn in_a_log(ctx: &Ctx, throttled: &[&Record], mut o: Observation) -> Observation {
+    if !ctx.log || throttled.len() < 10 {
+        return o;
+    }
+    let mut of: HashMap<Option<String>, Vec<&Record>> = HashMap::new();
+    for r in throttled {
+        of.entry(sonde_proxy::callers::caller(r))
+            .or_default()
+            .push(r);
+    }
+    let Some((Some(who), rs)) = of.into_iter().max_by_key(|(k, v)| (v.len(), k.clone())) else {
+        return o;
+    };
+    if rs.len() * 10 < throttled.len() * 7 {
+        return o;
+    }
+    let places = rs.iter().filter_map(|r| super::said::at(r));
+    let mut args = vec![
+        ("m", sonde_fmt::count(rs.len() as u64)),
+        ("who", sonde_proxy::callers::named(&who).to_string()),
+        ("prefix", super::said::shared(places)),
+    ];
+    let mut times: Vec<i64> = rs.iter().map(|r| crate::profile::start_us(r)).collect();
+    times.sort_unstable();
+    args.push(("from", super::when::clock(times[0])));
+    args.push(("to", super::when::clock(times[times.len() - 1])));
+    o.phrases.push(p("obs.throttled.when", &args));
+    o.text = crate::phrase::en(&o.phrases);
+    o
 }
 
 /// A prefix near what S3 serves one prefix a second (`obs.prefixrate.*`).

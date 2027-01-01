@@ -4,7 +4,7 @@
 import { computed, signal, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Bar, Cell, Grid, Line, Plot, PlotAppearScope, PlotAxis, PlotLabel, Rule } from "nsh/base/plot";
-import { bytes, count, duration, rate, transfer } from "../../format";
+import { bytes, count, duration, moment, rate, transfer } from "../../format";
 import { t } from "../../i18n";
 import { bytesRate, sizeLabel, sizeRange } from "../../signals";
 import type { Profile, Signals } from "../../types";
@@ -90,7 +90,7 @@ export function Lanes(props: { profile: Profile; domainMs?: [number, number] | n
     if (!r || !x) return null;
     const g = props.profile.groups[x.group];
     // several in one cell: how many, and that the figures are the worst one's (the one a press opens)
-    return { title: g ? groupName(g) : "", lines: [`+${duration(x.tMs)} · ${duration(x.ms)}`, `${x.status ?? "—"} · ${bytes(x.bytes ?? 0)}`, ...(r.n > 1 ? [t("lanes.cellHolds", { n: r.n })] : [])] };
+    return { title: g ? groupName(g) : "", lines: [`${moment(x.tMs)} · ${duration(x.ms)}`, `${x.status ?? "—"} · ${bytes(x.bytes ?? 0)}`, ...(r.n > 1 ? [t("lanes.cellHolds", { n: r.n })] : [])] };
   };
   // the lanes are of the requests sampled: said when that is not all of them
   const total = () => requestsOf(props.profile);
@@ -190,7 +190,7 @@ export function slices(p: Profile, injected?: number[]): Slice[] {
 
 /** In words: what the shape shows and what stands out. */
 export function shapeSentence(p: Profile): string {
-  return t("profile.shapeText", { busy: duration(p.waitingMs), wall: duration(p.wallMs), pct: pct(p.waitingMs / Math.max(p.wallMs, 1e-9)), n: p.peakInFlight, at: duration(p.peakAtMs) });
+  return t("profile.shapeText", { busy: duration(p.waitingMs), wall: duration(p.wallMs), pct: pct(p.waitingMs / Math.max(p.wallMs, 1e-9)), n: p.peakInFlight, at: moment(p.peakAtMs) });
 }
 
 
@@ -223,7 +223,7 @@ export function RunShape(props: { profile: Profile; slice?: number | null; onSli
   const flightTop = () => (props.range ? Math.max(0, ...rows().map((r) => r.inFlight)) : (props.peak ?? props.profile.peakInFlight));
   // with its scales written (the board's chart), the requests in flight are a band of their own under the bars, with
   // their own scale: never the bars' line at the bars' height (15 a slice and 8 in flight are no one gridline)
-  const band = () => !!props.axis && !props.strip;
+  const band = () => !!props.axis && !props.strip && !props.profile.wholeSeconds;
   // the bars' scale reaches under zero for the band: the bars stand on zero, over it
   const floor = () => (band() ? -ceiling() * (FLIGHT_BAND / (1 - FLIGHT_BAND)) : 0);
   // in flight: zero at the plot's bottom, the most a little under the band's top
@@ -281,7 +281,7 @@ export function RunShape(props: { profile: Profile; slice?: number | null; onSli
     const parts = [n === 0 ? t("shape.noneBegan") : t("shape.began", { n }), ...(r.miss ? [t("profile.missN", { n: r.miss })] : []), ...(r.client + r.server ? [t("profile.failedN", { n: r.client + r.server })] : []), ...(r.injected ? [t("failures.injected", { n: count(r.injected) })] : [])];
     // the findings that begin in this slice: what the numbers over it are
     const marks = marked().get(i!) ?? [];
-    return { title: `+${duration(r.tMs)} – +${duration(r.tMs + props.profile.binMs)}`, lines: [parts.join(" · "), ...(r.inFlight > 0 ? [t("profile.inFlightN", { n: r.inFlight })] : []), ...(props.strip && props.onSlice && n > 0 ? [t("shape.pressSpans")] : []), ...(props.annotate && marks.length ? [t("shape.findingsHere", { list: marks.join(", ") })] : [])] };
+    return { title: `${moment(r.tMs)} – ${moment(r.tMs + props.profile.binMs)}`, lines: [parts.join(" · "), ...(r.inFlight > 0 && !props.profile.wholeSeconds ? [t("profile.inFlightN", { n: r.inFlight })] : []), ...(props.strip && props.onSlice && n > 0 ? [t("shape.pressSpans")] : []), ...(props.annotate && marks.length ? [t("shape.findingsHere", { list: marks.join(", ") })] : [])] };
   };
   return (
     // the strip over the operations whenever the Time pane has its timeline (the same rule: three slices and three
@@ -327,7 +327,9 @@ export function RunShape(props: { profile: Profile; slice?: number | null; onSli
           <Bar value="server" stack="r" color={tone("fail")} />
           {/* what sonde answered in the store's place: its own tone, never a failure's */}
           <Bar value="injected" stack="r" color={tone("injected")} cornerRadii={TIP.up} />
-          <Line y="inFlight" scale="y2" curve="stepAfter" class={`${IN_FLIGHT.stroke} ${STROKE.line}`} hoverDotClass="hidden" />
+          <If when={!props.profile.wholeSeconds}>
+            <Line y="inFlight" scale="y2" curve="stepAfter" class={`${IN_FLIGHT.stroke} ${STROKE.line}`} hoverDotClass="hidden" />
+          </If>
           {/* full width: when (from the run's start) and how many at once */}
           <If when={props.axis}>
             <TimeAxis domain={shownMs()} slices={rows().length} />
@@ -335,12 +337,14 @@ export function RunShape(props: { profile: Profile; slice?: number | null; onSli
           {/* how many: zero and the busiest slice's requests; at the far edge, the most in flight in
               what is shown (the whole run's is the In flight tile's number) */}
           <If when={props.axis && !props.strip}>
-            <ValueAxis peak={top()} say={(v) => slicePeak(v, props.profile.binMs)} />
+            <ValueAxis peak={top()} say={(v) => slicePeak(v, props.profile.binMs, top())} />
             {/* the band's own scale: its top line and how many it is (its words, over the last bars, are the
                 chart's sentence's) */}
             <Grid y={[0]} class={GRID} />
-            <Grid y={[flightTop()]} scale="y2" class={GRID} style={{ strokeDasharray: DASH.reference }} />
-            <PlotAxis placement="right" scale="y2" labelPlacement="inside" tickValues={[flightTop()]} format={(v) => (Math.round(v) > 0 ? count(Math.round(v)) : "")} labelClass={LABEL.band} />
+            <If when={band()}>
+              <Grid y={[flightTop()]} scale="y2" class={GRID} style={{ strokeDasharray: DASH.reference }} />
+              <PlotAxis placement="right" scale="y2" labelPlacement="inside" tickValues={[flightTop()]} format={(v) => (Math.round(v) > 0 ? count(Math.round(v)) : "")} labelClass={LABEL.band} />
+            </If>
           </If>
           {/* the moment another chart rests on */}
           <Rule value={(_, i) => (i === focused() ? ceiling() : (undefined as unknown as number))} class={FOCUS_RULE} />
@@ -390,7 +394,7 @@ export function shapeLegend(p: Profile, marks: boolean, injected?: number[], bur
   const had = (o: Exclude<Outcome, "injected">) => all.some((b) => b[FIELD[o]] > 0);
   return [
     ...OUTCOMES.filter((o) => had(o.tone)).map((o) => ({ label: t(o.key), swatch: o.swatch })),
-    { label: t("shape.inFlightLine"), swatch: IN_FLIGHT.swatch, line: "solid" as const },
+    ...(p.wholeSeconds ? [] : [{ label: t("shape.inFlightLine"), swatch: IN_FLIGHT.swatch, line: "solid" as const }]),
     ...(marks ? [{ label: t("shape.findingMarks"), swatch: TONE.warn.fill }] : []),
     ...(burst ? [{ label: t("shape.burst"), swatch: "border-status-server/70", line: "dashed" as const }] : []),
   ];
@@ -451,7 +455,7 @@ export function BytesOverTime(props: { signals: Signals; range?: [number, number
   const label = () => bytesSaid(s(), props.range);
   const tip = () => {
     const r = hovered() === null ? null : rows()[hovered()!];
-    return r ? { title: `+${duration(r.tMs)}`, lines: [transfer(r.up, -r.down, bytesRate)] } : null;
+    return r ? { title: moment(r.tMs), lines: [transfer(r.up, -r.down, bytesRate)] } : null;
   };
   const focused = computed(() => (hovered() === null ? nearest(rows(), props.focus?.() ?? null) : null));
   return (
@@ -499,6 +503,9 @@ export function sizesLegend(s: Signals): LegendItem[] {
   return [...(any(s.sizes.request) ? [{ label: t("sizes.sent"), swatch: "bg-chart-1" }] : []), ...(any(s.sizes.response) ? [{ label: t("sizes.received"), swatch: "bg-chart-4" }] : [])];
 }
 
+/** The width of a digit of a bar's count. */
+const DIGIT = 7;
+
 /** How large the bodies were: requests sent and answers received, a pair of
  * bars per size (each twice the one before), by how many. */
 export function Sizes(props: { signals: Signals }) {
@@ -520,7 +527,11 @@ export function Sizes(props: { signals: Signals }) {
   const width = signal(0);
   const ticks = () => bucketTicks(rows().length, width());
   // how many, at each bar's end (so the scale writes zero alone): "0" beside a bar that has a count, none where neither has
-  const n = (r: { up: number; down: number }, v: number) => (v > 0 || r.up + r.down > 0 ? count(v) : "");
+  // (where a pair's two counts have no room side by side, the larger's alone: the tooltip has both)
+  const n = (r: { up: number; down: number }, v: number) => {
+    const both = (count(r.up).length + count(r.down).length + 1) * DIGIT <= (width() || Infinity) / rows().length;
+    return v === 0 && (r.up + r.down === 0 || !both) ? "" : both || v === Math.max(r.up, r.down) ? count(v) : "";
+  };
   // a bar of none beside one with a count is drawn as a sliver on the baseline, so its "0" has a bar to stand on
   // (a bar of no value is not drawn, and its label with it)
   const top = () => Math.max(1, ...rows().map((r) => Math.max(r.up, r.down)));

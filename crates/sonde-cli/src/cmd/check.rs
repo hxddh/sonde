@@ -890,7 +890,12 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
     let untimed = budget.untimed;
     if untimed && budget.max_waiting_ms.is_some() {
         eprintln!(
-            "note: a run on the built-in demo store (-e demo): its times are not meaningful, so max-waiting is not checked"
+            "note: {}: its times are not meaningful, so max-waiting is not checked",
+            if header.whole_seconds {
+                "an imported log, to the second"
+            } else {
+                "a run on the built-in demo store (-e demo)"
+            }
         );
     }
     if budget.demo_run && run.2.iter().any(sonde_analysis::program::by_time_alone) {
@@ -979,7 +984,14 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
         // (said above); it passes, as a first run with nothing to hold it to
         let waived = untimed && budget.max_waiting_ms.is_some();
         if waived && a.format == Format::Text {
-            println!("nothing checked: a demo run's waiting is not held to a limit");
+            println!(
+                "nothing checked: {} waiting is not held to a limit",
+                if header.whole_seconds {
+                    "a log's"
+                } else {
+                    "a demo run's"
+                }
+            );
             return Ok(0);
         }
         // nothing to hold the run to: a mistake, with `baseline = "auto"`

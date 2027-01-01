@@ -343,7 +343,9 @@ impl Analysis {
             summary = crate::summary::summarize_run(records, header);
             repeated = crate::why::again(records);
         }
+        profile.of_header(header, records);
         let mut observations = observations_of(header, records, &episodes);
+        profile.slowed = crate::detect::slower::drawn(records, &observations);
         // (an imported log's times are to the second: its waiting is not known)
         let timed = !header.whole_seconds;
         let reckoning = crate::fixes::Reckoning::of(records, &profile, timed).on(header);
@@ -444,7 +446,7 @@ impl Analysis {
                             folder_ids.push(id);
                         }
                         if let Some(c) = sonde_proxy::callers::caller(r) {
-                            match r.requester() == Some(c.as_str()) {
+                            match r.requester().map(sonde_proxy::callers::role_of) == Some(c.as_str()) {
                                 true => requested = true,
                                 false => placed = true,
                             }

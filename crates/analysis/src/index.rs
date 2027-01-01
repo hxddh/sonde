@@ -859,9 +859,9 @@ mod tests {
         f.write_all(format!("{unknown}\n").as_bytes()).unwrap();
         f.write_all(br#"{"name":"a.sonde","cha"#).unwrap();
         drop(f);
-        READ.lock().clear();
+        READ.lock().remove(&named(dir.path()));
         set(&a, Change::Exit(2));
-        READ.lock().clear();
+        READ.lock().remove(&named(dir.path()));
         assert_eq!(get(&a).exit, Some(2));
         // many changes: compacted, the unknown line kept, the torn one gone
         for n in 0..300 {
@@ -871,7 +871,7 @@ mod tests {
         assert!(text.lines().count() < 100, "compacted");
         assert!(text.contains(unknown), "{text}");
         assert!(!text.contains(r#""cha"#) || text.contains(r#""change""#));
-        READ.lock().clear();
+        READ.lock().remove(&named(dir.path()));
         assert_eq!(get(&a).exit, Some(299));
     }
 
@@ -892,7 +892,7 @@ mod tests {
         set(&a, Change::Gone);
         assert_eq!(get(&a), Entry::default());
         // another process reads the same from the file
-        READ.lock().clear();
+        READ.lock().remove(&named(dir.path()));
         assert_eq!(get(&a), Entry::default());
         // one file in the folder, hidden: the folder lists its runs
         let names: Vec<String> = std::fs::read_dir(dir.path())
@@ -927,7 +927,7 @@ mod tests {
         assert!(recorded_in(&runs, &run));
         // kept through a compaction, forgotten once the file is gone
         compact(&runs, &of(&runs));
-        READ.lock().clear();
+        READ.lock().remove(&named(dir.path()));
         assert!(recorded_in(&runs, &run));
         std::fs::remove_file(&run).unwrap();
         forget_gone_elsewhere(&runs);
@@ -947,7 +947,7 @@ mod tests {
         assert!(!recorded_in(d, &imported));
         // an index that cannot be read is no index either
         std::fs::create_dir(d.join(FILE)).unwrap();
-        READ.lock().clear();
+        READ.lock().remove(&named(dir.path()));
         assert!(!recorded_in(d, &own));
         std::fs::remove_dir(d.join(FILE)).unwrap();
         // there and empty: nothing was imported
@@ -1011,7 +1011,7 @@ mod tests {
             update(dir.path(), |_| (findings(n), ())).unwrap();
             assert!(size() < 80 << 10, "{n}: {}", size());
         }
-        READ.lock().clear();
+        READ.lock().remove(&named(dir.path()));
         assert_eq!(of(dir.path()).folder.findings["etl"]["n"], 199);
         assert_eq!(get(&a).again_ms, Some(12.5), "a compaction keeps all of it");
         // one an older version left so is written again by the next command
@@ -1062,7 +1062,7 @@ mod tests {
             set(&a, Change::Exit(i));
         }
         assert!(lines() < 200, "{}", lines());
-        READ.lock().clear();
+        READ.lock().remove(&named(dir.path()));
         let index = of(dir.path());
         assert_eq!(index.runs["r7.sonde"].relies, Some(relies));
         assert_eq!(index.runs.len(), 20);
@@ -1087,7 +1087,7 @@ mod tests {
             .lines()
             .count();
         assert!(lines < 100, "{lines} lines");
-        READ.lock().clear();
+        READ.lock().remove(&named(dir.path()));
         assert_eq!(get(&a).counted.unwrap().requests, 199);
     }
 
@@ -1117,7 +1117,7 @@ mod tests {
         for i in 0..200 {
             set(&a, Change::Exit(i));
         }
-        READ.lock().clear();
+        READ.lock().remove(&named(dir.path()));
         let ix = of(d);
         assert_eq!(ix.folder.baselines["etl"], "a.sonde");
         assert_eq!(ix.folder.findings["etl"]["x"], 1);

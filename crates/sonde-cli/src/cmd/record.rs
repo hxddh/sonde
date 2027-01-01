@@ -638,8 +638,30 @@ pub(super) enum Says {
     Head,
 }
 
-/// Said of a run nothing was found in.
-const NOTHING: &str = "no finding: its requests were checked, not whether its data is right";
+/// Said of a run nothing was found in: with what went wrong in it all the
+/// same (56.0), so that no run with failures reads as a clean one.
+fn nothing(a: &Analysis, header: &RunHeader) -> String {
+    let n = |n: usize, one: &str| output::count(n, one);
+    let mut wrong = Vec::new();
+    let gave_up = a.signals.errors.gave_up;
+    if gave_up > 0 {
+        wrong.push(format!("{} failed for good", n(gave_up, "request")));
+    }
+    if a.summary.misses > 0 {
+        let misses = a.summary.misses as usize;
+        wrong.push(format!("{} found nothing", n(misses, "request")));
+    }
+    if let Some(x) = header.program_exit.filter(|x| *x != 0) {
+        wrong.push(format!("the program exited with {x}"));
+    }
+    if wrong.is_empty() {
+        return "no finding: its requests were checked, not whether its data is right".into();
+    }
+    format!(
+        "no finding, but {}: whether the program meant it is not known from its requests",
+        wrong.join(", ")
+    )
+}
 
 /// Whether nothing was found in a run (what a trial did not survive is said
 /// under its faults), and it is one to have judged: a program's own requests,
@@ -897,7 +919,8 @@ pub(super) fn print_summary_of(
         let run = sonde_analysis::program::shell_join(&[path.to_string_lossy().into_owned()]);
         say(paint(
             &format!(
-                "  {NOTHING}. An agent can judge that: `sonde review {run} --with \"claude -p\"`"
+                "  {}. An agent can judge that: `sonde review {run} --with \"claude -p\"`",
+                nothing(a, header)
             ),
             "2",
             color,

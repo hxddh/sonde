@@ -8,7 +8,7 @@ import { t } from "../i18n";
 import { say } from "../phrases";
 import type { FindingChange, Profile, RunChange } from "../types";
 import { Icon } from "./icon";
-import { Card, Empty, Heading, ICON, Notice, Row, WIDTH, TEXT } from "./kit";
+import { Card, DOT, Empty, Heading, ICON, Notice, Row, TONE, type Tone, WIDTH, TEXT } from "./kit";
 import { figuresSaid, type FindingState, savedText, StateBadge, timesOf } from "./runview";
 
 export { figuresSaid, savedText };
@@ -21,13 +21,17 @@ export const changedFindings = (findings: FindingChange[]): FindingChange[] => {
   return findings.filter((f) => f.state !== "open").sort((a, b) => rank[a.state] - rank[b.state]);
 };
 
+/** How a change of who sent what reads: what needs a look in colour, the rest quiet. */
+const SENDER_TONE: Record<NonNullable<RunChange["senders"]>[number]["what"], Tone> = { stopped: "fail", failing: "fail", slower: "warn", recovered: "ok", faster: "ok", started: "quiet", more: "quiet", fewer: "quiet" };
+
 /** A figure in two runs: "18 → 8", or one figure where both are the same (never "8 → 8"). */
 const pair = (a: string, b: string) => (a === b ? a : `${a} → ${b}`);
 
 
 /** What else moved, each "before → after": the waiting on the store, errors (where either run had any), the cost. */
 export function restSaid(c: RunChange): string {
-  const parts = [`${t("compare.waiting")} ${pair(duration(c.waitingMs[0]), duration(c.waitingMs[1]))}`];
+  // (of a log timed to the second the waiting is not known)
+  const parts = c.waitingKnown === false ? [] : [`${t("compare.waiting")} ${pair(duration(c.waitingMs[0]), duration(c.waitingMs[1]))}`];
   if (c.errors[0] || c.errors[1]) parts.push(`${t("signal.errors")} ${pair(count(c.errors[0]), count(c.errors[1]))}`);
   parts.push(`${t("compare.cost")} ${pair(cost(c.cost[0], c.currency), cost(c.cost[1], c.currency))}`);
   return parts.join(" · ");
@@ -49,10 +53,10 @@ export function RunChangeView(props: { change: RunChange; inline?: boolean; /** 
   const findings = () => changed().length;
   const overTime = () => (props.profiles && props.profiles[0].rate.length > 2 && props.profiles[1].rate.length > 2 ? props.profiles : null);
   // the same requests of each kind, the same errors, no finding gone or new
-  const unchanged = () => c().requests[0] === c().requests[1] && c().errors[0] === c().errors[1] && c().groups.every((g) => g.requests[0] === g.requests[1]) && findings() === 0;
+  const unchanged = () => c().requests[0] === c().requests[1] && c().errors[0] === c().errors[1] && c().groups.every((g) => g.requests[0] === g.requests[1]) && findings() === 0 && !c().senders?.length;
   return (
     <Scroll testID="run-change" class={props.inline ? "" : "min-h-0 flex-1"} contentClass="gap-6 pb-4" scrollable={!props.inline}>
-      <If when={!c().sameProgram}>
+      <If when={!c().sameProgram && !c().senders?.length}>
         <Notice testID="other-program" tone="warn" text={t("compare.otherProgram")} />
       </If>
       <If
@@ -63,6 +67,24 @@ export function RunChangeView(props: { change: RunChange; inline?: boolean; /** 
           </View>
         }
       >
+        {/* two logs: who changed, and where (a stop, failures and a slower folder in colour) */}
+        <If when={c().senders?.length}>
+          <View class="gap-2">
+            <Heading>{t("sender.title")}</Heading>
+            <Card pad="none">
+              <Each of={c().senders!}>
+                {(s, i) => (
+                  <Row top first={i() === 0} testID={`compare-sender-${i()}`}>
+                    <View class="h-5 shrink-0 flex-row items-center">
+                      <View class={`${DOT} ${TONE[SENDER_TONE[s().what]].dot}`} />
+                    </View>
+                    <Text class="min-w-0 flex-1 text-body leading-5 text-foreground">{say(s().phrases, s().text)}</Text>
+                  </Row>
+                )}
+              </Each>
+            </Card>
+          </View>
+        </If>
         {/* the two over time on one axis, from each run's start: the later over the earlier, dashed; its sentence the
             requests and the time each took, then the waiting, errors and cost (no tiles of the same figures) */}
         <If when={overTime()}>

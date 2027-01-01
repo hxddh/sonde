@@ -159,6 +159,13 @@ last import (the first time, the last day's), with GET and LIST only. It is a ru
 (history, baseline, `check`), then shown. Exit 70 when the logs cannot be listed, none could be read, or the prefix
 holds no logs. Nothing new: said, exit 0.
 
+#### A log beside the one before
+
+`show LOG --since EARLIER`: who no longer sends what they sent to a folder, who began to, whose requests fail or take longer
+there, size for size, and who sends three times as many or a third (30 requests at least, by the hour; the 12 that matter
+most). JSON: `since.change.senders`. A run of several services has no limit, critical path or time to save: no one
+program's time is in it.
+
 ### sonde replay
 
 `sonde replay RUN [-e E …] [--bucket A=B] [--prefix P] [--yes] [-o FILE] [-f json]` re-enacts a run on another
@@ -608,6 +615,8 @@ line). Beside it: a [replayed](#what-limits-a-run) range. How both are reckoned:
 | `obs.deletednewer` | an object read, sent anew by another, then deleted by its name, among others of its folder that were not; a warning | `If-Match` on the delete, or the version read |
 | `obs.untyped` | a web site's files stored with no `Content-Type`: a browser downloads them; a warning | the type, by the file's name |
 | `obs.cachedlong` | an object written 3+ times with other contents, each told to be kept by caches for a week or longer; a warning | `no-cache`; a long life for names that never change |
+| `obs.failed` (56.0) | writes refused for good and never made good, by any code, under any name; or reads (an object, a listing) never answered, while the program went on; a warning | keep what failed, and end with an error while any is left; take only a 404 for "not there" |
+| `obs.slower` (56.0) | of a log: one sender's requests to one folder take twice as long or more, size for size, from a moment on; a warning | none: what changed at that moment |
 | `obs.unusednames` (49.0) | a folder being written to, listed whole 10+ times, 1,000 names or more, and at most one in 50 of them asked for; a warning | ask for the one by its name (HEAD), or list it once |
 | `obs.readagain` (49.0) | 10+ GETs of ranges, and three quarters or more of all it downloaded, 16 MiB at least, bytes it had downloaded before: ranges that overlap; a warning | a range that ends where what is used ends |
 | `obs.tagged` | 10+ objects written, then tagged by a request each; 1% | `Tagging` on the write |
@@ -636,6 +645,16 @@ line). Beside it: a [replayed](#what-limits-a-run) range. How both are reckoned:
 | `trial` | a fault scenario not survived (`trial\|cut-body`; broke: a warning): why, the request, its line ([trials](trials.md)); no saving | the SDK's retries, a per-attempt timeout, a body read to its end, or the rule |
 
 - `obs.hot` of 4+ keys of one folder is one finding, the folder's (a chunked array read row by row).
+- `obs.hot` (56.0): of several processes, each keeps its own copy, and the saving is what is left then. Of a program that
+  waits between its looks (0.2 s, in most of them with nothing else sent; or a steady second) it is none: it looks for a
+  change. Reads that go on for over a minute are saved but for one a minute, and the fix keeps a copy that long.
+- `obs.failed`: not a condition not met (a lock, `If-None-Match`), a HEAD, a delete of what is gone, a copy another took first, nor
+  anything sent again or elsewhere and answered; nor of a program that ended with an error, which said so itself. Three
+  writes or more refused on one ETag are one (`If-Match` sent again as it was). It says from when, and until when.
+- Of a log (56.0), one file of many senders: `obs.failed`, `obs.throttled` and `obs.slower` name the sender (a role, not each of its
+  sessions), the folder and the time. Failures count where an hour had 5 or more, one in 20 of what was asked; `obs.hot`,
+  `obs.unfinished` say since when, where it began midway. `obs.smallreads` is not said of reads under one a second: they come as they are asked for.
+  A sender that stops without an error is found only [beside another log](#a-log-beside-the-one-before).
 - `obs.hot`: of a key read by range (one ETag and size), its HEADs asked again; the fix keeps what HEAD said
   (DuckDB: `enable_http_metadata_cache`). A HEAD paired with its GET is `obs.headget`'s. The fix drops its copy when
   the program writes the key.
@@ -776,7 +795,7 @@ bytes, transfer, throttled, other failures.
   for DuckDB's requests, else boto3's
   `max_pool_connections`, Java's `maxConcurrency`, JS's `maxSockets`, Go's `MaxIdleConnsPerHost`, the run's SDK first.
 - Under half the time with another within a tenth: both, `no one limit`.
-- Timed to the second (an import) or no time accounted for: it cannot tell.
+- Timed to the second (an import), sent by several services (56.0), or no time accounted for: it cannot tell.
 
 The next line (where the time went) does not repeat the program's own time when it is the limit, and says once that
 the demo store's times are indicative.

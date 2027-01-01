@@ -3,7 +3,7 @@
 // its line over the run, one line of detail), in words. Rust counts them
 // (crates/analysis/src/signals.rs).
 
-import { bytes, count, duration, factor, percent, rate, transfer } from "./format";
+import { bytes, count, duration, moment, factor, percent, rate, transfer } from "./format";
 import { type Key, t } from "./i18n";
 import { causeSaid } from "./phrases";
 import type { RecordSummary, RunView, Signals } from "./types";
@@ -75,6 +75,13 @@ export function signalsOf(v: Pick<RunView, "signals">): Signals {
 }
 
 /** Bytes a second: "575 KiB/s". */
+/** So many requests a second; fewer than one, a minute or an hour (a quiet log's 120 an hour read "0.0/s"). `of`: the
+ * figure that says which, where several are said in one unit (an axis). */
+export const requestRate = (perSecond: number, of = perSecond): string => {
+  if (!(of > 0 && of < 1)) return t("signal.perSecond", { n: rate(perSecond) });
+  return of * 60 >= 1 ? t("signal.perMinute", { n: rate(perSecond * 60) }) : t("signal.perHour", { n: rate(perSecond * 3600) });
+};
+
 export const bytesRate = (perSecond: number) => `${bytes(perSecond)}/s`;
 
 /** The kinds of failure a run had, most telling first: "1 server · 2 client". */
@@ -114,7 +121,7 @@ export function signalTiles(s: Signals, /** lookups that found nothing (not fail
       id: "rate",
       label: few ? t("signal.requests") : t("signal.rate"),
       // ("9 requests"; of more, the figure alone under "Requests": a tile's name is not squeezed by its figure)
-      value: few ? (some || !s.timed ? t("run.bandRequests", { n: s.rate.requests }) : count(s.rate.requests)) : s.rate.value == null ? none : t("signal.perSecond", { n: rate(s.rate.value) }),
+      value: few ? (some || !s.timed ? t("run.bandRequests", { n: s.rate.requests }) : count(s.rate.requests)) : s.rate.value == null ? none : requestRate(s.rate.value),
       detail: few ? t("signal.inTime", { t: duration(s.wallMs) }) : s.timed ? t("signal.requestsIn", { n: count(s.rate.requests), t: duration(s.wallMs) }) : t("run.bandRequests", { n: s.rate.requests }),
       tone: !few && s.rate.value == null ? "quiet" : "plain",
       series: over(s.rate.series),
@@ -158,7 +165,7 @@ export function signalTiles(s: Signals, /** lookups that found nothing (not fail
       label: t("signal.inFlight"),
       value: s.inFlight.value == null ? none : count(s.inFlight.peak),
       // when the most were, then how many on average and on how many connections ("at +12 ms · mean 1.4 · 12 connections for 172 requests")
-      detail: s.inFlight.value == null ? "" : [some ? t("signal.ofRequests", { n: s.rate.requests }) : t("signal.peakAt", { t: duration(s.inFlight.peakAtMs) }), concurrencySaid(s, meanInFlight)].filter(Boolean).join(" · "),
+      detail: s.inFlight.value == null ? "" : [some ? t("signal.ofRequests", { n: s.rate.requests }) : t("signal.peakAt", { t: moment(s.inFlight.peakAtMs) }), concurrencySaid(s, meanInFlight)].filter(Boolean).join(" · "),
       tone: s.inFlight.value == null ? "quiet" : "plain",
       series: over(s.inFlight.series),
       kind: "steps",

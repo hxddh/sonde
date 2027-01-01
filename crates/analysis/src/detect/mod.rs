@@ -31,6 +31,7 @@ mod checksum;
 mod connections;
 mod consequence;
 mod deletes;
+mod failed;
 mod headget;
 mod hot;
 mod kept;
@@ -46,10 +47,12 @@ mod rename;
 mod rmw;
 mod said;
 pub(crate) mod serial;
+pub(crate) mod slower;
 mod small;
 mod table;
 mod throttled;
 mod unfinished;
+mod when;
 mod wrong;
 
 use headget::HeadGet;
@@ -72,6 +75,9 @@ pub(crate) type Detect = fn(&Ctx, &mut Claims, &mut Vec<Observation>);
 pub(crate) const DETECTORS: &[(&str, Detect)] = &[
     ("commits", table::commits),
     ("relog", table::relog),
+    ("failed", failed::failed),
+    ("failedstore", failed::of_the_store),
+    ("slower", slower::slower),
     ("unfinished", unfinished::unfinished),
     ("orphans", unfinished::orphans),
     ("small", small::puts),
@@ -242,6 +248,9 @@ pub(crate) struct Ctx<'a> {
     pub episodes: &'a [Episode],
     /// at any threshold ([`crate::episode::traces`])
     pub any: bool,
+    /// of an imported log ([`when::of_a_log`]): looked at once, as a run that
+    /// is none is gone through to its end
+    pub log: bool,
     /// each record by its id: read once, for every finding that names requests
     pub by_id: RecordsById<'a>,
     /// which episode each record belongs to
@@ -400,6 +409,7 @@ impl<'a> Ctx<'a> {
             records,
             episodes,
             any,
+            log: when::of_a_log(records),
             by_id,
             owner,
             total,
@@ -685,6 +695,7 @@ fn finish(ctx: &Ctx, mut out: Vec<Observation>) -> Vec<Observation> {
             // what is read again and written by the program itself after
             // its first read: its copy is kept until the write, not for
             // the run (a copy kept past it answers what the write replaced)
+            let aged = o.phrases.iter().any(|p| p.key == "obs.hot.aged");
             let rounds = o.phrases.iter().any(|p| p.key == "obs.serial.rounds");
             let rewritten = matches!(
                 first.key,
@@ -696,7 +707,7 @@ fn finish(ctx: &Ctx, mut out: Vec<Observation>) -> Vec<Observation> {
                     .filter_map(|id| by_id.get(id)),
                 ctx.writes(),
             );
-            o.fixes = crate::fixes::for_finding(first.key, of, rewritten, rounds);
+            o.fixes = crate::fixes::for_finding(first.key, of, rewritten, aged, rounds);
         }
         // of requests made again and again, where to change it first: the
         // caller of a wrapper in another file ([`REPEATED`]), then the wrapper

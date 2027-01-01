@@ -3,7 +3,7 @@
 import { computed, signal, Text } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Bar, Line, Plot, PlotAxis, Rule } from "nsh/base/plot";
-import { count, duration, factor, percent } from "../../format";
+import { count, duration, moment, factor, percent } from "../../format";
 import { t } from "../../i18n";
 import type { Signals } from "../../types";
 import { pressedRow, CROSS_BAND, ChartTip, type Focus, FOCUS_RULE, HEADROOM, INACTIVE, type LegendItem, MOTION, NoneInStretch, PLOT, TICK_ROOM, nearest, stretch, tipValue, TimeAxis, ValueAxis, BARS, TIP, sinceTick, Budget, budgetTop, slotMs, DASH, LABEL, STROKE } from "./system";
@@ -133,7 +133,7 @@ export function ErrorsOverTime(props: { signals: Signals; range?: [number, numbe
     if (!r) return null;
     const parts = FAILURES.filter((k) => r[k] > 0).map((k) => t(`failures.${k}`, { n: count(r[k]) }));
     const x = amp()[hovered()!];
-    return { title: `+${duration(r.tMs)}`, lines: [parts.length ? parts.join(" · ") : t("signal.noErrors"), ...(r.retries > 0 ? [`${t("failures.retries", { n: count(r.retries) })} · ${t("failures.amplified", { x: times(x ?? 1) })}`] : []), ...(props.onFailures && total(r) > 0 ? [t("failures.press")] : [])] };
+    return { title: moment(r.tMs), lines: [parts.length ? parts.join(" · ") : t("signal.noErrors"), ...(r.retries > 0 ? [`${t("failures.retries", { n: count(r.retries) })} · ${t("failures.amplified", { x: times(x ?? 1) })}`] : []), ...(props.onFailures && total(r) > 0 ? [t("failures.press")] : [])] };
   };
   const focused = computed(() => (hovered() === null ? nearest(rows(), props.focus?.() ?? null) : null));
   return (

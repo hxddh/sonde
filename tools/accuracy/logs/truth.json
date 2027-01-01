@@ -1,0 +1,146 @@
+{
+ "zl01": {
+  "right": false,
+  "problems": [
+   {
+    "what": "every write of this role is refused (403 AccessDenied); its reads of templates still work",
+    "who": "prod-invoice-renderer",
+    "where": "nw-prod-documents/invoices/",
+    "from": "2026-11-10T14:37:12Z",
+    "until": null,
+    "factor": null
+   }
+  ]
+ },
+ "zl02": {
+  "right": true,
+  "problems": []
+ },
+ "zl03": {
+  "right": false,
+  "problems": [
+   {
+    "what": "reads of this folder are slower; the same role's reads of hls/ are not",
+    "who": "vx-playback-origin",
+    "where": "vx-prod-video/dash/",
+    "from": "2026-11-18T09:12:00Z",
+    "until": null,
+    "factor": 2.4
+   }
+  ]
+ },
+ "zl04": {
+  "right": false,
+  "problems": [
+   {
+    "what": "stopped writing altogether (no error, no write until the end of the log); in consequence fleet-telemetry-compactor lists empty hours and reads nothing",
+    "who": "fleet-telemetry-ingest",
+    "where": "fleet-prod-telemetry/raw/",
+    "from": "2026-11-25T05:47:47Z",
+    "until": null,
+    "factor": null
+   }
+  ]
+ },
+ "zl05": {
+  "right": false,
+  "problems": [
+   {
+    "what": "throttled (503 SlowDown) in four bursts (10:21-10:32, 11:47-11:54, 13:05-13:23, 15:40-15:49) as the backfill floods the folder; other roles on it catch a few",
+    "who": "data-backfill-emr",
+    "where": "kite-prod-lake/events_v2/",
+    "from": "2026-11-12T10:21:00Z",
+    "until": "2026-11-12T15:49:00Z",
+    "factor": null
+   }
+  ]
+ },
+ "zl06": {
+  "right": false,
+  "problems": [
+   {
+    "what": "one object read from S3 for every page view since a deploy (before: once in ten minutes in each pod)",
+    "who": "acme-web-frontend",
+    "where": "acme-prod-config/flags/feature-flags.json",
+    "from": "2026-12-03T11:24:00Z",
+    "until": null,
+    "factor": null
+   }
+  ]
+ },
+ "zl07": {
+  "right": true,
+  "problems": []
+ },
+ "zl08": {
+  "right": false,
+  "problems": [
+   {
+    "what": "lists the whole folder (21+ pages) every 5 minutes to read about one object: some 30 listings for one read",
+    "who": "gis-partner-sync",
+    "where": "gis-prod-partner/delivery/",
+    "from": "2026-12-08T00:00:00Z",
+    "until": null,
+    "factor": null
+   },
+   {
+    "what": "reads of one small folder slower, recovered",
+    "who": "gis-tile-server",
+    "where": "gis-prod-tiles/terrain/",
+    "from": "2026-12-09T12:40:00Z",
+    "until": "2026-12-09T15:25:00Z",
+    "factor": 8
+   }
+  ]
+ },
+ "zl09": {
+  "right": true,
+  "problems": []
+ },
+ "zl10": {
+  "right": false,
+  "problems": [
+   {
+    "what": "about one request in five to this bucket answered 500 InternalError, for every service that uses it; recovered",
+    "who": "receipts-api, statement-builder",
+    "where": "pay-prod-receipts",
+    "from": "2026-12-10T12:05:00Z",
+    "until": "2026-12-10T13:18:00Z",
+    "factor": null
+   },
+   {
+    "what": "reads of this folder slower; journal/ is not",
+    "who": "ledger-query",
+    "where": "pay-prod-ledger/snapshots/",
+    "from": "2026-12-10T15:36:00Z",
+    "until": null,
+    "factor": 5
+   }
+  ]
+ },
+ "zl11": {
+  "right": true,
+  "problems": []
+ },
+ "zl12": {
+  "right": false,
+  "problems": [
+   {
+    "what": "about 6 in 10 multipart uploads are neither completed nor aborted since a release, no error shown",
+    "who": "mob-upload-api",
+    "where": "pika-prod-ugc/uploads/",
+    "from": "2026-12-02T10:50:00Z",
+    "until": null,
+    "factor": null
+   },
+   {
+    "what": "reads of one folder refused (403 AccessDenied), its other folders are fine; recovered",
+    "who": "fin-report-builder",
+    "where": "pika-prod-reporting/finance/",
+    "from": "2026-12-02T19:15:00Z",
+    "until": "2026-12-02T22:40:00Z",
+    "factor": null
+   }
+  ]
+ }
+}
