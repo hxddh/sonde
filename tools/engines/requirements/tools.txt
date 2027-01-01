@@ -1,5 +1,5 @@
-boto3==1.44.23
-botocore==1.44.23
+boto3==1.45.9
+botocore==1.45.9
 chdb==4.6.0
 dask[dataframe]==2026.11.0
 datasets==5.2.0
