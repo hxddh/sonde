@@ -3,7 +3,8 @@
 
     python tools/engines/run.py --sonde target/debug/sonde --pythons DIR --out DIR [NAME…]
 
-`--pythons` holds a virtualenv for each `env` of jobs.toml (requirements/ENV.txt). Spark's
+`--pythons` holds a virtualenv for each `env` of jobs.toml (requirements/ENV.txt), with the programs of
+requirements/ENV.go beside its Python (`GOBIN=DIR/ENV/bin go install …`). Spark's
 jars are fetched from Maven Central into `--jars` when they are not there, each held to the hash below. What the
 recordings should say: `SONDE_ENGINES=DIR cargo test -p sonde-analysis --test real_engines`.
 """

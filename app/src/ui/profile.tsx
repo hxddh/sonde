@@ -288,14 +288,14 @@ export const latencyWords = (b: [number, number | null]) => (b[1] === null ? t("
  * requester ("Sent by arn:aws:iam::…"). What the one chip says while it narrows the operations. */
 export const callerWords = (place: string, requester: boolean) => t(requester ? "runs.requester" : "runs.caller", { place });
 
-/** What a split by caller calls the requests that named no caller (`split.rs`). */
-const NOT_NAMED = "(not named)";
+/** How a split by caller calls the requests that named no caller begins (`split.rs`): `(not named)`, or with the program that sent them. */
+const NOT_NAMED = "(not named";
 /** The caller a row of a split by caller names, when it names one: not the rest folded together, nor the requests
  * that named none (Rust's "(not named)"). */
 export const callerOfRow = (s: Split, name: string | null): string | null => {
   if (s.by !== "caller" || name === null) return null;
   const row = s.rows.find((r) => !r.other && (r.key || "—") === name);
-  return row && row.key && row.key !== NOT_NAMED ? row.key : null;
+  return row && row.key && !row.key.startsWith(NOT_NAMED) ? row.key : null;
 };
 
 /** An answer chosen, in words: its status (or none) and S3's code. */

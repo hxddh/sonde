@@ -1586,7 +1586,7 @@ pub struct WhatIf {
 
 impl WhatIf {
     /// Counts what its diagnoses' requests took of the program's own.
-    pub(crate) fn add_work(&mut self, diagnoses: &[Diagnosis], wall_ms: f64) {
+    pub(crate) fn add_work(&mut self, diagnoses: &[Diagnosis], most_ms: f64) {
         let ms: f64 = diagnoses.iter().map(|d| d.work_ms).sum();
         if ms > 0.0
             && let Some((was, now)) = self.waiting_ms
@@ -1596,7 +1596,7 @@ impl WhatIf {
                 crate::depth::Range::ms(s.low, s.high.max(waits))
             });
             self.work_ms = ms;
-            self.simulated = Some(with_work(s, ms, wall_ms));
+            self.simulated = Some(with_work(s, ms, most_ms));
         }
     }
 }
@@ -1613,6 +1613,10 @@ pub struct Reckoning<'a> {
     /// ([`crate::profile::run_ms`]): its program's where sonde ran it, else
     /// its requests' span ([`Reckoning::program`]).
     pub wall_ms: f64,
+    /// Of it, the most that fewer requests can take away: from the first
+    /// one's start to the last one's end. Before and after it the program
+    /// loads, prepares and ends whatever it asks the store for.
+    pub most_ms: f64,
     pub(crate) by_id: crate::episode::RecordsById<'a>,
     pub(crate) waits: Vec<f64>,
     /// Its timeline's order: none when its times are not known.
@@ -1637,6 +1641,7 @@ impl<'a> Reckoning<'a> {
             profile,
             timed,
             wall_ms: crate::profile::run_ms(None, profile),
+            most_ms: crate::profile::run_ms(None, profile),
             by_id,
             waits,
             orders,
@@ -1648,6 +1653,7 @@ impl<'a> Reckoning<'a> {
     /// to exit, where sonde ran it): its shares said of that time.
     pub fn program(mut self, program_ms: Option<f64>) -> Self {
         self.wall_ms = crate::profile::run_ms(program_ms, self.profile);
+        self.most_ms = self.most_ms.min(self.wall_ms);
         self
     }
 
@@ -1768,6 +1774,11 @@ pub fn rank_by_saving(findings: &mut [Observation], r: &Reckoning) {
     }
     if r.timed {
         let time = |o: &mut Observation| {
+            // (what no one can change saves nothing)
+            if o.mend.as_ref().is_some_and(|m| m.who == "library") {
+                (o.saves_ms, o.simulated) = (0.0, None);
+                return;
+            }
             // a saving of time alone (sent at once) is reckoned where it is found
             if o.saves_requests > 0 && !o.saved_ids.is_empty() && saves_time(o) {
                 let kept: std::collections::HashSet<u64> = o.kept_ids.iter().copied().collect();
@@ -2272,11 +2283,12 @@ pub fn diagnose(
 /// range before ended at the figure itself, and held two of the eight).
 const WORK: (f64, f64) = (0.6, 2.0);
 
-/// A range of time saved, with `ms` of the program's work beside it.
-fn with_work(waits: crate::depth::Range, ms: f64, wall_ms: f64) -> crate::depth::Range {
+/// A range of time saved, with `ms` of the program's work beside it, up to
+/// [`Reckoning::most_ms`].
+fn with_work(waits: crate::depth::Range, ms: f64, most_ms: f64) -> crate::depth::Range {
     crate::depth::Range::ms(
-        (waits.low + ms * WORK.0).min(wall_ms),
-        (waits.high + ms * WORK.1).min(wall_ms),
+        (waits.low + ms * WORK.0).min(most_ms),
+        (waits.high + ms * WORK.1).min(most_ms),
     )
 }
 
@@ -2382,8 +2394,8 @@ pub(crate) fn add_work(
         let waits = crate::depth::Range::ms(waits.low, waits.high.max(in_flight));
         d.saves_ms = d.saves_ms.max(in_flight);
         d.work_ms = (ms * 10.0).round() / 10.0;
-        d.saves_ms = (((d.saves_ms + ms).min(r.wall_ms)) * 10.0).round() / 10.0;
-        d.simulated = Some(with_work(waits, ms, r.wall_ms));
+        d.saves_ms = (((d.saves_ms + ms).min(r.most_ms)) * 10.0).round() / 10.0;
+        d.simulated = Some(with_work(waits, ms, r.most_ms));
         if let Some(&head) = d.findings.first() {
             let after = d.saving.iter().any(|p| p.key == "obs.savesAfter");
             d.saving = saving_of(d, &findings[head], r, month, r.records.len());
@@ -3313,6 +3325,12 @@ mod tests {
         assert!(waiting.1 < waiting.0 && w.cost.1 < w.cost.0);
         // 20 reads of 10 ms each, 50 ms apart: the 14 gone took 140 ms
         assert_eq!(w.waiting_ms, Some((200.0, 60.0)));
+        // no change to its requests takes away the time before the first and
+        // after the last: a program that loads for a second still does
+        let r = Reckoning::of(&rs, &p, true).program(Some(2_000.0));
+        assert_eq!((r.wall_ms, r.most_ms), (2_000.0, 960.0));
+        let all = with_work(crate::depth::Range::ms(500.0, 900.0), 700.0, r.most_ms);
+        assert_eq!((all.low, all.high), (920.0, 960.0));
     }
 
     #[test]

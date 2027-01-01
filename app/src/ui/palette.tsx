@@ -12,7 +12,8 @@ import { checkRequested } from "./updates";
 import { shownCommands, ACTIVITY_TABS, chooseBucket, endpoint, endpoints, go, newRun, openExample, openRun, openRunFile, refreshSettings, SETTINGS_TABS, runList, settings, settingsTab, shellHeight, startDemo, STORE_TABS, useEndpoint } from "../store";
 import type { BucketEntry, RunInfo } from "../types";
 import { Icon, type IconName } from "./icon";
-import { BREAK, CONTROL, EMPHASIS, Empty, glass, HIGHLIGHT, Kbd, keyLabel, POPUP, PALETTE_SCRIM, ROWS, SURFACE, Row, TEXT } from "./kit";
+import { BREAK, CONTROL, EMPHASIS, Empty, HIGHLIGHT, Kbd, keyLabel, POPUP, PALETTE_SCRIM, ROWS, SURFACE, Row, TEXT } from "./kit";
+import { glass } from "./material";
 import { runsTold, runWhen } from "./runlist";
 import { scrubCommand } from "./runview";
 
@@ -191,7 +192,7 @@ export function Palette() {
       backdropClass={PALETTE_SCRIM}
       // the popup surface, its hairlines from edge to edge
       // (nearer the top of a short window: its list and its hint stay inside the least one)
-      style={{ marginTop: shellHeight() < BREAK.short ? 40 : 96, padding: 0, ...glass }}
+      style={{ marginTop: shellHeight() < BREAK.short ? 40 : 96, padding: 0, ...glass() }}
       class={`${SURFACE.palette} self-center overflow-hidden ${POPUP}`}
       testID="palette-dialog"
     >

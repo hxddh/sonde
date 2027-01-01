@@ -52,6 +52,7 @@ pub fn listed_format(prefix: &str) -> Option<(Format, &str)> {
 pub(crate) struct Tables {
     /// (bucket, format, the table's root with its trailing slash; empty at the bucket's root)
     roots: Vec<(Option<String>, Format, String)>,
+    stores: crate::stores::Stores,
 }
 
 /// The table root a log key or log listing names: what precedes `/<dir>/`.
@@ -115,7 +116,7 @@ pub(crate) fn log_of(r: &Record) -> Option<(Format, &str)> {
 }
 
 /// A request's key, or the prefix it lists (without its last slash).
-fn path_of(r: &Record) -> Option<&str> {
+pub(crate) fn path_of(r: &Record) -> Option<&str> {
     r.key.as_deref().or_else(|| {
         r.kind
             .starts_with("ListObjects")
@@ -142,7 +143,8 @@ impl Tables {
                 roots.push(entry);
             }
         }
-        Tables { roots }
+        let stores = crate::stores::Stores::of(records);
+        Tables { roots, stores }
     }
 
     /// Each table's root, `bucket/folder/`.
@@ -302,9 +304,16 @@ impl Tables {
         Some(title)
     }
 
-    /// The format of a request ([`Tables::table_of`]).
+    /// The tool whose own store a request is to, and the store's root;
+    /// none of a table's in it.
+    pub(crate) fn store_of<'r>(&self, r: &'r Record) -> Option<(Format, &'r str)> {
+        let found = self.stores.root_of(r.bucket.as_deref(), path_of(r)?)?;
+        self.table_of(r).is_none().then_some(found)
+    }
+
+    /// The format of a request ([`Tables::table_of`], [`Tables::store_of`]).
     fn format_of(&self, r: &Record) -> Option<Format> {
-        self.table_of(r).map(|t| t.0)
+        self.table_of(r).or_else(|| self.store_of(r)).map(|t| t.0)
     }
 }
 
@@ -479,6 +488,11 @@ impl Serialize for Episode {
 }
 
 impl Episode {
+    /// Ends as failed, for what of it was never done.
+    pub(crate) fn failed(&mut self, why: String) {
+        self.more().outcome = Outcome::Failed(why);
+    }
+
     /// The key of its title's first phrase.
     pub(crate) fn title_key(&self) -> &'static str {
         match &self.said {
@@ -611,7 +625,7 @@ fn s3_code(r: &Record) -> Option<&str> {
     Some(&b[start..start + b[start..].find("</Code>")?])
 }
 
-fn failure(r: &Record) -> Option<String> {
+pub(crate) fn failure(r: &Record) -> Option<String> {
     if r.rare().transport_error.is_some() {
         return Some("no response".into());
     }
@@ -679,7 +693,7 @@ pub(crate) fn human_bytes(b: u64) -> String {
 }
 
 /// Payload bytes a request uploads (not the XML of Create / Complete).
-fn data_bytes(r: &Record) -> u64 {
+pub(crate) fn data_bytes(r: &Record) -> u64 {
     match r.kind.as_str() {
         "PutObject" | "UploadPart" => r.request_bytes.get().unwrap_or(0),
         _ => 0,
@@ -715,7 +729,12 @@ fn parent(key: &str) -> &str {
 }
 
 /// Builds an episode from records (any order).
-fn build(shape: Shape, format: Option<Format>, title: Vec<Phrase>, rs: Vec<&Record>) -> Episode {
+pub(crate) fn build(
+    shape: Shape,
+    format: Option<Format>,
+    title: Vec<Phrase>,
+    rs: Vec<&Record>,
+) -> Episode {
     built(shape, format, Said::phrases(title), rs)
 }
 
@@ -813,6 +832,8 @@ pub fn episodes(records: &[Record]) -> Vec<Episode> {
     // requests that are nothing more: most of a large run, made into
     // operations together once the rest is placed
     let mut alone: Vec<&Record> = Vec::new();
+    // those to a tool's own store, by store: cut into its operations together
+    let mut stores = crate::stores::Work::default();
     for item in &items {
         let unit = unit_of(item);
         // a unit's last record stands for it: the Complete of an upload
@@ -844,6 +865,10 @@ pub fn episodes(records: &[Record]) -> Vec<Episode> {
             }
             continue;
         }
+        if let Some((tool, root)) = tables.store_of(r) {
+            stores.add((tool, r.bucket.as_deref(), root), unit);
+            continue;
+        }
         if r.kind == "ListObjectsV2" || r.kind == "ListObjects" {
             let same = listing.last().is_some_and(|l: &&Record| {
                 l.bucket == r.bucket && query(l, "prefix") == query(r, "prefix")
@@ -873,6 +898,7 @@ pub fn episodes(records: &[Record]) -> Vec<Episode> {
         waiting.flush(table, rs, &tables, &mut out);
     }
     waiting.settle(records, &mut out);
+    out.extend(stores.operations());
     if !probe.is_empty() {
         out.extend(flush_probe(probe));
     }
@@ -923,7 +949,7 @@ fn request_phrase(op: reqlog::Name, bucket: Option<&str>, key: Option<&str>) -> 
 /// A request that is nothing more, an operation of its own: most of a large
 /// run, so its title is held as the request's own words
 /// ([`Said::Request`]) when they are all it says.
-fn single(r: &Record) -> Episode {
+pub(crate) fn single(r: &Record) -> Episode {
     let sized =
         matches!(r.method.as_str(), "PUT" | "POST") && r.request_bytes.get().unwrap_or(0) > 0;
     let mut title = Said::Request {
@@ -1134,7 +1160,7 @@ fn multipart<'a>(
         // parts with no create: begun before the recording (an imported
         // log's window), so whether it completed is not known
         let begun = rs.iter().any(|r| r.kind == "CreateMultipartUpload");
-        let formatted = tables.part(rs[0]).is_some();
+        let formatted = tables.part(rs[0]).is_some() || tables.store_of(rs[0]).is_some();
         if completed && formatted {
             let mut unit = rs;
             unit.sort_by_key(|r| (r.kind == "CompleteMultipartUpload", r.time, r.id));

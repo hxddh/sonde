@@ -21,6 +21,8 @@ pub(super) fn polled(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
                 && !folders.contains(&place(i))
                 && r.bucket.is_some()
                 && r.key.as_deref().is_some_and(|k| part_of(k).is_none())
+                // (nor a tool's, in its own store)
+                && !ctx.in_store(r.id)
         })
         .collect();
     let by_time = |i: &u32| order_of(&records[*i as usize]);

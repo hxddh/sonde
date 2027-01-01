@@ -381,6 +381,9 @@ fn holds_uuid(s: &str) -> bool {
 /// else would make beside them: how a format's library writes, and whether
 /// its commits are safe is said of the table ([`crate::tables`]).
 fn of_table(r: &Rest, logs: &Tables, roots: &[String]) -> bool {
+    if logs.store_of(r.act).is_some() {
+        return true;
+    }
     if r.kind == Kind::InOrder {
         return crate::episode::log_of(r.act).is_some();
     }

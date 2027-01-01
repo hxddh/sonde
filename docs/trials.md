@@ -174,6 +174,7 @@ Its data, each time from the same start: killed after each of its 2 writes, one 
 | A request the clean run never sent | expected once |
 | A failed write followed by an error (the store's, the policy's refusal) | not made good: only a write the store made after it is (or any answer, when the failed write's own answer was lost and the store had made it). A write that succeeded before the failure does not stand for it |
 | A failure nothing followed | not retried |
+| Many 503s on end | a tool may slow down for all its later requests (rclone waits up to 2 s before each): a long trial of it is its own pace, not a stall |
 | A body cut short | *resumed* if later downloads cover the cut to the end; *read again whole* if one carries all of it (a key read twice in the clean run must be read twice). Rest never read, clean exit: half taken as whole (broke). Later reads starting past the cut: a hole (broke) |
 | A lost race | run again if the trial makes as many commits in that log as the clean run (a 2xx conditional write in the family after the 412); more commits there than the clean run makes: the lost one was committed twice (*broke*) |
 | A lost race on a create of the program's own key | owed nothing; taken as made (the key is in no store) or created again (a retry): *survived* by the exit; written over without the condition: *broke* |
@@ -222,7 +223,7 @@ Its data, each time from the same start: killed after each of its 2 writes, one 
 | **leftovers** (48.0) | [its data](#its-data-after-a-crash-and-of-two-at-once) is whole, with objects more that the program itself never reads |
 | **broke** | another exit; a failed write never resent with exit 0; half a body taken as whole; a lost race never run again with the clean exit; a lost commit made twice; the contested key overwritten unconditionally; a hidden key never read |
 | **untested** | no request met the fault, or hidden keys mattered to nothing. Only untested: exit 0, *Nothing was tried* |
-| **unclear** | [its data](#its-data-after-a-crash-and-of-two-at-once) could not be held against the clean run's: said with what to look at |
+| **unclear** | [its data](#its-data-after-a-crash-and-of-two-at-once) could not be held against the clean run's: said with what to look at. Among them (55.0) what a program names anew each run, by chance or by its content, where only such names differ |
 | **refused** | the recording policy refused more of the trial's requests than of the clean run's, and the verdict would be degraded, broke, unclear or untested: *refused by the recording policy*, advice to give each run its place (or, when the refused key has it already, `--policy allow`). Not judged; never broke |
 
 The last line says *The program did not break* only when every scenario was judged; otherwise it says how many

@@ -168,7 +168,14 @@ impl Keyer {
             }
             Dimension::Size => BANDS[band(r)].1.to_string(),
             Dimension::Caller => {
-                sonde_proxy::callers::caller(r).unwrap_or_else(|| "(not named)".into())
+                // (a program of its own that no line of this one's asked: which)
+                sonde_proxy::callers::caller(r).unwrap_or_else(|| {
+                    let alone = sonde_proxy::callers::runtime_of(r).is_some();
+                    match sonde_proxy::callers::sdk(r).filter(|_| alone) {
+                        Some(client) => format!("(not named: {client})"),
+                        None => "(not named)".into(),
+                    }
+                })
             }
             Dimension::Sdk => sonde_proxy::callers::sdk(r).unwrap_or_else(|| "(unknown)".into()),
             Dimension::Status => r

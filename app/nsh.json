@@ -1,7 +1,7 @@
 {
   "name": "sonde",
   "id": "dev.sonde.app",
-  "version": "54.0.0",
+  "version": "55.0.0",
   "build": 36,
   "nsh": ">=0.12, <0.13",
   "icon": {

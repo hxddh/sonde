@@ -1074,6 +1074,27 @@ async fn every_json_output_is_as_its_schema_says() {
     }
     // reading a run
     holds("show", &b.json(&["show", s, "-f", "json"], 0).await);
+    // what ready-made tools keep in a bucket: each a `format` of its own (55.0)
+    for (job, format) in [
+        ("restic", "restic"),
+        ("kopia", "kopia"),
+        ("litestream", "Litestream"),
+        ("clickhouse", "ClickHouse"),
+        ("dvc", "DVC"),
+        ("mlflow", "MLflow"),
+    ] {
+        let run = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("../analysis/tests/fixtures/engines/{job}.sonde"));
+        let run = run.to_str().unwrap();
+        let shown = b.json(&["show", run, "--all", "-f", "json"], 0).await;
+        assert!(
+            shown
+                .to_string()
+                .contains(&format!(r#""format":"{format}""#)),
+            "{job}"
+        );
+        holds("show", &shown);
+    }
     // a program's time before its first request, an attempt that failed and
     // was retried, a store not reached (34.7.0)
     {

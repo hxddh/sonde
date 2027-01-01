@@ -370,7 +370,7 @@ impl Analysis {
             month.as_ref(),
         );
         if let Some(w) = &mut what_if {
-            w.add_work(&diagnoses, reckoning.wall_ms);
+            w.add_work(&diagnoses, reckoning.most_ms);
         }
         crate::evidence::draw(&mut observations, &episodes, records);
         let at_store = crate::why::at_store(header, &reckoning, &observations, &diagnoses);

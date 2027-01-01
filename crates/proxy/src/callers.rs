@@ -357,6 +357,20 @@ pub fn client(ua: &str) -> Option<String> {
         .or_else(|| products.first().map(|p| p.to_ascii_lowercase()))
 }
 
+/// Of a client that is a program of its own or runs in one runtime alone,
+/// the endings of that runtime's files (none: Go's, which no script is run
+/// in); `None` of any other, which a library in any program may be.
+pub fn runtime_of(r: &Record) -> Option<&'static [&'static str]> {
+    match client(header(r, "user-agent")?)?.as_str() {
+        "aws-sdk-go" | "minio-go" | "rclone" | "s5cmd" => Some(&[]),
+        "aws-sdk-js" => Some(&[".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".tsx", ".jsx"]),
+        "aws-sdk-java" | "Spark" | "hadoop-aws" | "hadoop" => {
+            Some(&[".java", ".kt", ".scala", ".groovy", ".clj"])
+        }
+        _ => None,
+    }
+}
+
 /// The SDK that sent most of `records`, by their user agents (a few
 /// thousand of them looked at, spread over the run).
 pub fn sdk_of(records: &[Record]) -> Option<String> {

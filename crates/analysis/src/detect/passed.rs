@@ -276,6 +276,21 @@ pub(super) fn raced(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
             wrote.entry(at).or_default().push(r);
         }
     }
+    // (a key written once has one maker)
+    wrote.retain(|_, puts| puts.len() > 1);
+    if wrote.is_empty() {
+        return;
+    }
+    // what was found there: a writer that read the key before it wrote it
+    // again is no second maker of it
+    let mut found: HashMap<At, Vec<&Record>> = HashMap::new();
+    for r in records.iter().filter(|r| r.status.is_some_and(|s| s < 300)) {
+        if matches!(r.kind.as_str(), "HeadObject" | "GetObject")
+            && let Some(at) = at(r).filter(|at| wrote.contains_key(at))
+        {
+            found.entry(at).or_default().push(r);
+        }
+    }
     let mut lost: Vec<(At, [u64; 4])> = Vec::new();
     for (at, mut puts) in wrote {
         puts.sort_by_key(|r| start_us(r));
@@ -305,8 +320,16 @@ pub(super) fn raced(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
             let etags = (crate::run::content_of(a), crate::run::content_of(b));
             let free = sonde_proxy::fault::condition_of(a).is_none()
                 && sonde_proxy::fault::condition_of(b).is_none();
+            let saw = found.get(&at).is_some_and(|f| {
+                f.iter().any(|r| {
+                    start_us(r) >= end_us(second)
+                        && end_us(r) <= start_us(b)
+                        && !sonde_proxy::callers::apart(r, b)
+                })
+            });
             (alike
                 && free
+                && !saw
                 && start_us(second) < end_us(a)
                 && matches!(etags, (Some(x), Some(y)) if x != y))
             .then_some([first.id, second.id, a.id, b.id])

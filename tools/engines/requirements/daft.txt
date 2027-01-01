@@ -1,0 +1,3 @@
+botocore==1.45.11
+daft==0.7.26
+pyarrow==25.0.1

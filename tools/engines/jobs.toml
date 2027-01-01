@@ -8,6 +8,7 @@
 #   guard     what keeps two writers apart: condition, lock, catalog, none
 #   premises  what must hold for the run to be right, and nothing in it makes sure of
 #   says      a part of some operation's title
+#   apart     its requests are a program's of its own, and of no line of the job
 #   args      given to `sonde run`
 # Of every job: it ended well, sonde warns of nothing, and no file is said to be in no version.
 
@@ -119,7 +120,8 @@ env = "tables"
 premises = ["oneVersion"]
 
 [daft]
-env = "tables"
+# (it takes no pyarrow past 25: a Python of its own)
+env = "daft"
 
 [ray]
 env = "ml"
@@ -128,3 +130,49 @@ env = "ml"
 # (it gives object_store options of its own, and with them AWS_ALLOW_HTTP is not read: --tls)
 env = "ml"
 args = ["--tls"]
+
+[restic]
+env = "tools"
+format = "restic"
+apart = true
+says = ["made the repository", "a backup: snapshot", "a cleanup · 1 snapshot forgotten", "read "]
+
+[kopia]
+env = "tools"
+format = "kopia"
+apart = true
+says = ["made the repository", "a backup: ", "a cleanup"]
+
+[litestream]
+env = "tools"
+format = "Litestream"
+apart = true
+says = ["a snapshot of the database", "copied", "a restore, to transaction"]
+
+[rclone]
+env = "tools"
+apart = true
+
+[clickhouse]
+env = "tools"
+format = "ClickHouse"
+says = ["data parts written", "data parts read"]
+
+[dvc]
+env = "tools"
+format = "DVC"
+says = ["a push: 31 files", "a pull: 31 files"]
+
+[mlflow]
+env = "tools"
+format = "MLflow"
+says = ["logged: 60 files", "read: 60 files"]
+
+[hf-datasets]
+env = "tools"
+
+[dask]
+env = "tools"
+
+[opendal]
+env = "tools"

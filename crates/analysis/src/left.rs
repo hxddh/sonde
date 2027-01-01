@@ -48,6 +48,11 @@ pub struct Difference {
     /// many.
     pub absent: usize,
     pub an_absent: Option<String>,
+    /// Of the absent, those with one of the same make in their place, whose
+    /// name only chance tells apart ([`crate::profile::alike_by_chance`]):
+    /// the program may name what it writes anew each run, and whether they
+    /// are the same is not known.
+    pub renamed: usize,
     /// Objects missing and nothing in their place: none extra, and those
     /// left no larger for it (100 files written as 3 are 30 times the size;
     /// 100 written as 75 of the same size are 25 not written).
@@ -88,8 +93,7 @@ pub fn left_where<'a>(
 ) -> Left {
     let mut in_time: Vec<&Record> = records.into_iter().collect();
     in_time.sort_by_key(|r| (r.time, r.id));
-    // (an id of hex digits is all digits now and then: read as a number is)
-    let read = |key: &str| crate::profile::stable(&trial_names(key, names)).replace("{id}", "{n}");
+    let read = |key: &str| crate::profile::stable_name(&trial_names(key, names));
     // Each key the run changed, by a hash of its name (a run of a million
     // writes keeps sixteen bytes a key, not the keys): how it reads
     // ([`crate::profile::stable`], kept once per reading), whether it
@@ -277,6 +281,7 @@ impl Left {
         let name = |(bucket, key): &(String, String)| format!("{bucket}/{key}");
         let (mut missing, mut extra, mut absent) = (0, 0, 0);
         let (mut a_missing, mut an_extra, mut an_absent) = (None, None, None);
+        let (mut gone, mut new) = (Vec::new(), Vec::new());
         for (k, n) in &other.objects {
             let mine = self.objects.get(k).copied().unwrap_or(0);
             if *n > mine {
@@ -284,7 +289,7 @@ impl Left {
                 a_missing.get_or_insert_with(|| name(k));
                 if mine == 0 {
                     absent += n;
-                    an_absent.get_or_insert_with(|| name(k));
+                    gone.push((k, *n));
                 }
             }
         }
@@ -293,6 +298,26 @@ impl Left {
             if *n > theirs {
                 extra += n - theirs;
                 an_extra.get_or_insert_with(|| name(k));
+                if theirs == 0 {
+                    new.push((k, *n));
+                }
+            }
+        }
+        // each absent against one new of its make
+        let mut renamed = 0;
+        for (k, mut n) in gone {
+            for (_, left) in new.iter_mut().filter(|(e, left)| {
+                *left > 0 && e.0 == k.0 && crate::profile::alike_by_chance(&e.1, &k.1)
+            }) {
+                let pair = n.min(*left);
+                (*left, n) = (*left - pair, n - pair);
+                renamed += pair;
+                if n == 0 {
+                    break;
+                }
+            }
+            if n > 0 {
+                an_absent.get_or_insert_with(|| name(k));
             }
         }
         // what the other run took away and this one left where it stood
@@ -314,6 +339,7 @@ impl Left {
             an_extra,
             absent,
             an_absent,
+            renamed,
         })
     }
 }

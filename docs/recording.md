@@ -322,6 +322,16 @@ the one that refreshes its credentials and sends the request again itself (boto3
 | Icechunk | `repo` (version 1: `refs/<name>/ref.json`), with the chunks counted |
 | DuckLake | none in the store: its commits are in a database, and its files (`ducklake-<uuid>.parquet`) are said to be |
 
+What ready-made software keeps in a bucket is read by its own layout, a command or a cycle one step:
+
+| Software | A step |
+|---|---|
+| restic, kopia | a repository made, a backup, a cleanup, a read |
+| Litestream | a sync, a snapshot or a compaction, a restore |
+| ClickHouse | the parts of a table written, or read |
+| DVC | a push, a pull |
+| MLflow | a run's files written, or read |
+
 - A format's other requests fold into the next commit point of their own table (its bucket, root and format: two
   tables written at once are each their own steps); a completed multipart upload is one write.
 - A Parquet file is a table's when the run touched that table's log: its folder's name (`data/`) says nothing.
@@ -341,7 +351,8 @@ the operations; a retry, a lost race (412) and a slow request are in the operati
 Fixtures (`crates/analysis/tests/fixtures`): SlateDB 0.18 (172 requests → 34 operations), pyiceberg 0.9.1 (116 → 6),
 delta-rs 1.6 (49 → 5), boto3, the Java SDK; and in `engines`, a job of each engine as it is today (delta-rs, DuckDB,
 Iceberg by pyiceberg and by Spark (v3), Hudi, Paimon, Lance, LanceDB, SlateDB, Icechunk, DuckLake, Zarr, Polars, Daft,
-Ray, LitData), held to what is true of it on every change, and recorded anew each night
+Ray, LitData) and of ready-made software (restic, kopia, Litestream, rclone, ClickHouse, DVC, MLflow, Hugging Face
+datasets, Dask, OpenDAL), held to what is true of it on every change, and recorded anew each night
 ([tools/engines](../tools/engines/jobs.toml)).
 
 ## Replay on another endpoint
