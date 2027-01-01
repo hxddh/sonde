@@ -52,7 +52,7 @@ pub(super) fn finding_lines(
         out.push(paint(
             &format!(
                 "    at {} ({})",
-                c.place,
+                sonde_proxy::callers::named(&c.place),
                 output::count(c.requests, "request")
             ),
             "2",
@@ -153,7 +153,11 @@ pub(super) fn diagnosis_lines(a: &Analysis, all: bool, color: bool) -> Vec<Strin
             line.push_str(&paint(&format!(" · {}", d.saving_text), "32", color));
         }
         if let Some(c) = head.callers.first() {
-            line.push_str(&paint(&format!(" (at {})", c.place), "2", color));
+            line.push_str(&paint(
+                &format!(" (at {})", sonde_proxy::callers::named(&c.place)),
+                "2",
+                color,
+            ));
         }
         if let Some(why) = &head.expected {
             line.push_str(&paint(
@@ -357,7 +361,11 @@ fn changed_lines(a: &Analysis, findings: &[FindingChange], color: bool) -> Vec<S
                 ),
             };
             if let Some(c) = o.callers.first() {
-                line.push_str(&paint(&format!(" (at {})", c.place), "2", color));
+                line.push_str(&paint(
+                    &format!(" (at {})", sonde_proxy::callers::named(&c.place)),
+                    "2",
+                    color,
+                ));
             }
             if let Some(why) = &o.expected {
                 line.push_str(&paint(&format!(" · expected: {why}"), "2", color));
@@ -648,7 +656,9 @@ pub(super) fn since_lines(
     };
     out.push(paint(&format!("{head} · {}", time_moved(c)), "1", color));
     // (said only of a run asked for: the run before is the program's)
-    let caveat = if !c.same_program {
+    let caveat = if !c.senders.is_empty() {
+        None
+    } else if !c.same_program {
         Some(
             "not two runs of one program: their figures compare, their findings do not".to_string(),
         )
@@ -679,6 +689,13 @@ pub(super) fn since_lines(
         out.push(paint(&format!("  {}", sdk_line(d)), "33", color));
     }
     out.push(format!("  {}", figures_line(c)));
+    for s in &c.senders {
+        let (mark, hue) = match s.what {
+            "stopped" | "failing" | "slower" => ("!", "33"),
+            _ => ("·", "0"),
+        };
+        out.push(paint(&format!("  {mark} {}", s.text), hue, color));
+    }
     // what the fixes were predicted to save, against what was measured;
     // not on one run before, whose noise is not known yet (`provisional`:
     // JSON keeps it), where it read as the model being off

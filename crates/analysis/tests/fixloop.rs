@@ -2275,12 +2275,14 @@ fn one_retried_500_makes_the_verdict_no_worse() {
     let (clean, retried) = (mk(false), mk(true));
     assert_eq!(verdict(&clean, &retried), fixloop::Verdict::Same);
     assert_eq!(verdict(&retried, &clean), fixloop::Verdict::Same);
-    // given up on (no retry), a failure is the run's, and one is chance
+    // given up on (no retry) while the program went on: what it asked for
+    // was never got, and the run is the worse for it (56.0; it was "the
+    // same", one failure being chance)
     let mut gave_up = clean.clone();
     let mut r = get(201, "gone");
     r.status = Some(500);
     gave_up.push(r);
-    assert_eq!(verdict(&clean, &gave_up), fixloop::Verdict::Same);
+    assert_eq!(verdict(&clean, &gave_up), fixloop::Verdict::Worse);
 }
 
 /// A poll every tenth of a second, then backing off (from half a second,

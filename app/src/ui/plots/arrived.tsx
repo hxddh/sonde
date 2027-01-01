@@ -4,7 +4,7 @@
 import { computed, type JSX, signal, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Bar, Plot, PlotAxis } from "nsh/base/plot";
-import { bytes, count, duration, percent } from "../../format";
+import { bytes, count, duration, moment, percent } from "../../format";
 import { t } from "../../i18n";
 import { say } from "../../phrases";
 import type { Came, DataUsed, Premises, Taken, Why } from "../../types";
@@ -217,7 +217,7 @@ export function Arrivals(props: { why: Why; onRequest?: (id: number) => void }) 
   const looks = computed(() => [pieces(c().looks.map((x) => ({ ...seen({ from: x, to: x }, most()), tone: "computing" })), "track", 0, most())]);
   const at = signal<number | null>(null);
   const label = () => cameSaid(c());
-  const lines = (o: Row) => [t("came.at", { t: duration(from(o)) }), o.askedMs === undefined ? t(`came.${o.fate}`) : t("came.askedAfter", { t: duration(Math.max(0, o.askedMs - o.cameMs)) })];
+  const lines = (o: Row) => [t("came.at", { t: moment(from(o)) }), o.askedMs === undefined ? t(`came.${o.fate}`) : t("came.askedAfter", { t: duration(Math.max(0, o.askedMs - o.cameMs)) })];
   return (
     <If when={!textual()} else={<SimpleTable columns={[t("lives.object"), t("came.cameAt"), t("came.wait"), t("came.became")]} end={[1, 2]} rows={[...rows()].sort((a, b) => FATES.indexOf(a.fate) - FATES.indexOf(b.fate)).map((o) => [o.key, duration(from(o)), o.askedMs === undefined ? "" : duration(Math.max(0, o.askedMs - o.cameMs)), t(`came.${o.fate}`)])} />}>
       <BaseButton

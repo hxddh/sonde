@@ -2194,6 +2194,57 @@ async fn every_json_output_is_as_its_schema_says() {
         assert_eq!(s["where"], "main.rs:2", "{listed}");
         holds("show", &shown);
     }
+    // two days of one log: who changed, and where (56.0)
+    {
+        let line = |role: &str, i: usize, ms: usize| {
+            format!(
+                "79a5 lake [06/Feb/2031:{:02}:{:02}:38 +0000] 192.0.2.3 arn:aws:sts::1:assumed-role/{role}/i-{i} {i}E \
+                 REST.GET.OBJECT {role}/a{i} \"GET /{role}/a{i} HTTP/1.1\" 200 - 4096 4096 {ms} 10 \"-\" \"boto3/1.34\" - x \
+                 SigV4 ECDHE AuthHeader lake.s3.amazonaws.com TLSv1.3 - -\n",
+                i / 60,
+                i % 60
+            )
+        };
+        let day = |slow: usize, gone: bool| {
+            (0..120)
+                .flat_map(|i| [("api", 20 * slow), ("etl", 20)].map(|(r, ms)| (r, i, ms)))
+                .filter(|(r, _, _)| !gone || *r == "api")
+                .map(|(r, i, ms)| line(r, i, ms))
+                .collect::<String>()
+        };
+        let mut days = Vec::new();
+        for (name, text) in [("one", day(1, false)), ("two", day(5, true))] {
+            let (log, run) = (
+                b.path(&format!("{name}.log")),
+                b.path(&format!("{name}.sonde")),
+            );
+            std::fs::write(&log, text).unwrap();
+            let run = run.to_str().unwrap().to_string();
+            let o = tokio::process::Command::new(env!("CARGO_BIN_EXE_sonde"))
+                .args(["import", log.to_str().unwrap(), "-o", &run])
+                .env("SONDE_CONFIG_DIR", b.path("config"))
+                .env("SONDE_DATA_DIR", b.path("data"))
+                .output()
+                .await
+                .unwrap();
+            assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+            days.push(run);
+        }
+        let since = b
+            .json(&["show", &days[1], "--since", &days[0], "-f", "json"], 0)
+            .await;
+        let senders = since["since"]["change"]["senders"].as_array().unwrap();
+        let said = senders
+            .iter()
+            .map(|s| (s["what"].as_str().unwrap(), s["place"].as_str().unwrap()));
+        assert_eq!(
+            said.collect::<Vec<_>>(),
+            [("stopped", "lake/etl/"), ("slower", "lake/api/")],
+            "{since}"
+        );
+        assert_eq!(since["limit"]["kind"], "unknown", "{since}");
+        holds("show", &since);
+    }
     // a key with what a terminal acts on (DEL, a mark that turns text's
     // direction): every output is still JSON, the key in it as it is (27.0
     // wrote `\x7f` and `\u{202e}`, which no JSON reader takes)

@@ -5,7 +5,7 @@
 import { computed, signal, Text, token, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Area, Bar, Dot, Grid, Line, Plot, PlotAxis, PlotLabel, Rule, Cell } from "nsh/base/plot";
-import { bytes, cost, count, duration, percent, transfer } from "../../format";
+import { bytes, cost, count, duration, moment, percent, transfer } from "../../format";
 import { t } from "../../i18n";
 import type { Profile, Signals } from "../../types";
 import { FEW } from "../../signals";
@@ -29,6 +29,7 @@ export const hasTail = (profile: Profile): boolean => profile.rate.some((b) => t
 export const latencyLegend = (profile?: Profile, before?: Profile | null, domainMs?: [number, number] | null): LegendItem[] => [
   { label: t("latencyTime.p50"), swatch: "border-foreground", line: "solid" },
   ...(profile && before && beforeLinesOf(before, domainMs ?? runSpan(profile, profile.rate.length)).length > 0 ? [{ label: t("latencyTime.before"), swatch: "border-muted-foreground/70", line: "dashed" as const }] : []),
+  ...(profile?.slowed?.length ? [{ label: t("latencyTime.slowedLine", { what: `${profile.slowed[0].kind} ${profile.slowed[0].place}` }), swatch: "border-status-client", line: "solid" as const }] : []),
   ...(!profile || profile.rate.some(tells) ? [{ label: t("latencyTime.p95"), swatch: "bg-latency-body" }] : []),
   ...(!profile || hasTail(profile) ? [{ label: t("latencyTime.p99"), swatch: "bg-latency-tail" }] : []),
 ];
@@ -84,6 +85,9 @@ export function medianPoints(p: Pick<Profile, "rate" | "samples" | "binMs">): Me
   });
 }
 
+/** A point of a slowed folder's own median. */
+type SlowPoint = NonNullable<Profile["slowed"]>[number]["points"][number];
+
 /** The median line's points in stretches: a new one after a pause of `PAUSE` empty slices or more. */
 export const medianRuns = (points: MedianPoint[]): MedianPoint[][] =>
   points.reduce<MedianPoint[][]>((out, x, i) => {
@@ -109,6 +113,10 @@ export function LatencyBand(props: { profile: Profile; class?: string; testID?: 
   const bands = () => runsOf(rows(), tells);
   // the run before's median, as smoothed, within the time shown (its own start is this one's: 0 on one axis)
   const beforeLines = () => (props.before ? beforeLinesOf(props.before, domain()) : []);
+  // a folder a log's finding says got slower: its own median, and where its slow time begins and ends
+  const slowed = () => props.profile.slowed?.[0];
+  const slowLine = () => inView(slowed()?.points ?? []);
+  const edges = () => (slowed() ? [slowed()!.fromMs, ...(slowed()!.still ? [] : [slowed()!.toMs])] : []);
   // the scale of what is shown: the zoomed stretch's points and tails only
   const inView = <T extends { tMs: number }>(xs: T[]) => {
     const d = props.domainMs;
@@ -117,7 +125,7 @@ export function LatencyBand(props: { profile: Profile; class?: string; testID?: 
   const domain = (): [number, number] => props.domainMs ?? runSpan(props.profile, props.profile.rate.length);
   // from under the fastest median to over the slowest drawn: a decade at least
   const yRange = computed((): [number, number] => {
-    const v = [...inView(points()), ...beforeLines().flat()];
+    const v = [...inView(points()), ...beforeLines().flat(), ...slowLine()];
     const tails = inView(rows().filter(tells));
     const lo = lg(Math.min(...v.map((b) => b.p50Ms), ...tails.map((b) => b.p50Ms), 1e9));
     const hi = lg(Math.max(...v.map((b) => b.p50Ms), ...tails.map((b) => b.p99Ms), 0.01));
@@ -142,10 +150,10 @@ export function LatencyBand(props: { profile: Profile; class?: string; testID?: 
     if (!b || inSlice(b) === 0) return null;
     // a slice with a tail: its own figures; else the window its median point is of (its stretch and its requests),
     // or, in none, how many
-    if (tells(b)) return { title: `+${duration(b.tMs)}`, lines: [t("band.line", { p50: duration(b.p50Ms), p95: duration(b.p95Ms), p99: duration(b.p99Ms) }), t("runs.requestsN", { n: inSlice(b) })] };
+    if (tells(b)) return { title: moment(b.tMs), lines: [t("band.line", { p50: duration(b.p50Ms), p95: duration(b.p95Ms), p99: duration(b.p99Ms) }), t("runs.requestsN", { n: inSlice(b) })] };
     const w = points().find((x) => hovered()! >= x.from && hovered()! <= x.to);
-    if (!w) return { title: `+${duration(b.tMs)}`, lines: [t("runs.requestsN", { n: inSlice(b) })] };
-    return { title: `+${duration(rows()[w.from].tMs)} – +${duration(rows()[w.to].tMs + props.profile.binMs)}`, lines: [t("band.lineFew", { p50: duration(w.p50Ms) }), t("runs.requestsN", { n: w.n })] };
+    if (!w) return { title: moment(b.tMs), lines: [t("runs.requestsN", { n: inSlice(b) })] };
+    return { title: `${moment(rows()[w.from].tMs)} – ${moment(rows()[w.to].tMs + props.profile.binMs)}`, lines: [t("band.lineFew", { p50: duration(w.p50Ms) }), t("runs.requestsN", { n: w.n })] };
   };
   return (
     // (one point is drawn too, as its dot: a run of one full window, a zoom of a few requests)
@@ -186,6 +194,10 @@ export function LatencyBand(props: { profile: Profile; class?: string; testID?: 
         <Each of={beforeLines()}>{(run) => <Line data={run()} x="tMs" y={(x: MedianPoint) => lg(x.p50Ms)} curve="linear" dot={run().length === 1} dotClass="size-1.5 rounded-full bg-muted-foreground" class={`stroke-muted-foreground/70 ${STROKE.line}`} style={{ strokeDasharray: DASH.reference }} hoverDotClass="hidden" />}</Each>
         {/* a slice alone between gaps: its dot, as a line of one point draws nothing */}
         <Each of={lines()}>{(run) => <Line data={run()} x="tMs" y={(x: MedianPoint) => lg(x.p50Ms)} curve="linear" dot={run().length === 1} dotClass="size-1.5 rounded-full bg-foreground" class={`stroke-foreground ${STROKE.line}`} hoverDotClass="hidden" />}</Each>
+        <If when={slowLine().length > 1}>
+          <Line data={slowLine()} x="tMs" y={(x: SlowPoint) => lg(x.p50Ms)} curve="linear" class={`stroke-status-client ${STROKE.line}`} hoverDotClass="hidden" />
+          <Rule value={(_, i) => (edges().some((e) => i === nearest(rows(), e)) ? yRange()[1] : (undefined as unknown as number))} class={`stroke-status-client/70 ${STROKE.hair}`} />
+        </If>
         <Rule value={(_, i) => (hovered() === null && i === nearest(rows(), props.focus?.() ?? null) ? yRange()[1] : (undefined as unknown as number))} class={FOCUS_RULE} />
         <PlotAxis placement="left" tickValues={ticks()} format={(v) => duration(10 ** v)} labelClass={LABEL.scale} />
         <If when={props.axis}>
@@ -281,12 +293,12 @@ export function Chains(props: { profile: Profile; max?: number; /** the stretch 
   };
   const tip = () => {
     const c = hovered() === null ? null : rows()[hovered()!];
-    return c ? { title: c.name, lines: [t("chains.line", { from: duration(c.startMs), to: duration(c.endMs) }), t("chains.fast", { fast: duration(c.atOnceMs), saved: duration(c.endMs - c.startMs - c.atOnceMs) })] } : null;
+    return c ? { title: c.name, lines: [t("chains.line", { from: moment(c.startMs), to: moment(c.endMs) }), t("chains.fast", { fast: duration(c.atOnceMs), saved: duration(c.endMs - c.startMs - c.atOnceMs) })] } : null;
   };
   return (
     <If
       when={!textual()}
-      else={<SimpleTable columns={[t("chains.chain"), t("chains.from"), t("profile.time"), t("chains.atOnce")]} rows={rows().map((c) => [c.name, `+${duration(c.startMs)}`, duration(c.endMs - c.startMs), duration(c.atOnceMs)])} />}
+      else={<SimpleTable columns={[t("chains.chain"), t("chains.from"), t("profile.time"), t("chains.atOnce")]} rows={rows().map((c) => [c.name, moment(c.startMs), duration(c.endMs - c.startMs), duration(c.atOnceMs)])} />}
     >
       <If when={rows().length > 0} else={<NoneInStretch />}>
       <View class="gap-2">
@@ -507,7 +519,7 @@ export function RequestScatter(props: { profile: Profile; by: "time" | "size"; d
     const r = hovered() === null ? null : rows()[hovered()!];
     if (!r) return null;
     const g = props.profile.groups[r.group];
-    return { title: g ? groupName(g) : "", lines: [`${duration(r.ms)} · ${r.status ?? "—"} · ${bytes(r.bytes ?? 0)}`, `+${duration(r.tMs)}`] };
+    return { title: g ? groupName(g) : "", lines: [`${duration(r.ms)} · ${r.status ?? "—"} · ${bytes(r.bytes ?? 0)}`, moment(r.tMs)] };
   };
   const label = () => scatterSaid(props.profile, props.domainMs);
   return (
@@ -650,10 +662,10 @@ export function KindsOverTime(props: { profile: Profile; domainMs?: [number, num
   const hovered = signal<{ group: number; index: number } | null>(null);
   const tipOf = (k: { group: number; name: string; rows: { tMs: number; n: number; p50: number; p95: number }[] }) => {
     const r = hovered()?.group === k.group ? k.rows[hovered()!.index] : null;
-    return r ? { title: k.name, lines: [`+${duration(r.tMs)}`, `${t("kinds.median")} ${duration(r.p50)} · p95 ${duration(r.p95)}`] } : null;
+    return r ? { title: k.name, lines: [moment(r.tMs), `${t("kinds.median")} ${duration(r.p50)} · p95 ${duration(r.p95)}`] } : null;
   };
   return (
-    <If when={!textual()} else={<SimpleTable columns={[t("profile.kind"), t("kinds.slowest"), t("kinds.at")]} rows={kinds().map((k) => { const r = k.rows.reduce((m, x) => (x.p95 > m.p95 ? x : m), k.rows[0]); return [k.name, duration(r.p95), `+${duration(r.tMs)}`]; })} />}>
+    <If when={!textual()} else={<SimpleTable columns={[t("profile.kind"), t("kinds.slowest"), t("kinds.at")]} rows={kinds().map((k) => { const r = k.rows.reduce((m, x) => (x.p95 > m.p95 ? x : m), k.rows[0]); return [k.name, duration(r.p95), moment(r.tMs)]; })} />}>
       <View testID="kinds-over-time" class="gap-1">
         <Each of={kinds()} key={(k) => `${k.group}`}>
           {(k, i) => (

@@ -209,4 +209,6 @@ export function RangeCoverage(props: { coverage: Coverage }) {
 
 /** Whether a run's requests have times (a CloudTrail file's have none). */
 export const timed = (p: Profile | null | undefined) => p?.timed !== false;
+/** Whether how many requests were in flight at once is known, and so the waiting: not of a log's, to the second. */
+export const overlaps = (p: Profile | null | undefined) => timed(p) && !p?.wholeSeconds;
 

@@ -139,7 +139,12 @@ fn warnings_come_first_then_the_findings_that_bear_on_more_requests() {
     push(|id| rec(id, id as i64 * 50, "PutObject", Some("x"), 503, 5.0));
     let obs = findings(&recs);
     let order: Vec<&str> = obs.iter().map(key).collect();
-    assert_eq!(order.first(), Some(&"obs.throttled.rate"), "{order:?}");
+    // (the write throttled and not sent again was never made: 56.0)
+    assert_eq!(
+        order[..2],
+        ["obs.failed", "obs.throttled.rate"],
+        "{order:?}"
+    );
     let hot = order.iter().position(|k| *k == "obs.hot").unwrap();
     let listed = order.iter().position(|k| *k == "obs.listed").unwrap();
     assert!(hot < listed, "{order:?}");

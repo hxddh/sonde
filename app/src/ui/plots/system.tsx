@@ -4,7 +4,7 @@
 
 import { computed, type JSX, signal, Text, token, View } from "nsh";
 import { Grid, PlotAxis } from "nsh/base/plot";
-import { count, duration, middle, percent } from "../../format";
+import { count, duration, logClock, moment, middle, percent, tick } from "../../format";
 import { t } from "../../i18n";
 import type { ProfileGroup, RunState } from "../../types";
 import { Card, EMPHASIS, Empty, Heading, HowTitle, IconButton, LEADING, POPUP, SPRING, TEXT, TONE, TYPE, REVEAL } from "../kit";
@@ -228,10 +228,9 @@ export const ROW_FIGURE_BEFORE = "-translate-y-1/2 pr-2";
 /** Two charts abreast where the board is wide, one under another where it is not. */
 export const HALF = "min-w-[420px] flex-1";
 
-/** A moment on a time axis, read from the run's start: `+230 ms`. The one
- * form of every moment (a length of time — a latency, how long a chain took
- * — is `duration` alone); before it (the program had begun), `−120 ms`. */
-export const sinceTick = (ms: number) => (ms < 0 ? `−${duration(-ms)}` : `+${duration(ms)}`);
+/** A moment of a run (`moment`): the one form of every moment (a length of time — a latency, how long a chain
+ * took — is `duration` alone). */
+export const sinceTick = moment;
 
 /** The whole of a run on a time axis, in ms: its slices' extent (never
  * less than its wall time), the one stretch every chart over a run shows
@@ -244,6 +243,9 @@ export const slotMs = (x: { startMs: number; binMs: number }, i: number) => x.st
 /** The slice a moment (from the run's start) falls in, of a profile or of signals (not past their last). */
 export const sliceAt = (x: { startMs: number; binMs: number }, ms: number) => Math.max(0, Math.floor((ms - x.startMs) / Math.max(x.binMs, 1e-9)));
 
+/** The steps of a log's time axis, in minutes. */
+const CLOCK_STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 180, 360, 720, 1440];
+
 /** The moments a time axis names over `[a, b]` ms: round ones (1, 2 or 5 of a
  * power of ten apart), three or four of them, the same for every chart over
  * the same stretch — whatever its scale is made of. */
@@ -251,6 +253,15 @@ export function timeTicks(domain: [number, number]): number[] {
   const [a, b] = domain;
   const span = b - a;
   if (!(span > 0)) return [a];
+  // (a log's: whole minutes, hours or days of its clock)
+  const log = logClock();
+  if (log && span >= 240_000) {
+    // (a fifth: 48 hours and a minute are in halves of a day still)
+    const step = CLOCK_STEPS.map((m) => m * 60_000).find((x) => x >= span / 5) ?? Math.ceil(span / 4 / 86_400_000) * 86_400_000;
+    const at: number[] = [];
+    for (let k = Math.ceil((log.from + a) / step); k * step <= log.from + b; k++) at.push(k * step - log.from);
+    return at;
+  }
   const raw = span / 4;
   const pow = 10 ** Math.floor(Math.log10(raw));
   const step = [1, 2, 5, 10].map((m) => m * pow).find((x) => x >= raw - 1e-9) ?? 10 * pow;
@@ -261,14 +272,14 @@ export function timeTicks(domain: [number, number]): number[] {
 }
 
 /** The one time axis, under every chart over time: `timeTicks` of the stretch
- * shown, each said from the run's start (`+200 ms`). A chart of slices
+ * shown, each said from the run's start (`+200 ms`), a log's by its clock. A chart of slices
  * (a band scale) gives how many it shows (`slices`): a tick stands on the
  * slice its moment falls in. `lengths` for an axis of time within one
  * operation: the same ticks, said as lengths. lint-charts fails a `PlotAxis`
  * over time anywhere else. */
 export function TimeAxis(props: { domain: [number, number]; slices?: number; lengths?: boolean }) {
   const ticks = () => timeTicks(props.domain);
-  const say = (ms: number) => (props.lengths ? (ms === 0 ? "0" : duration(ms)) : sinceTick(ms));
+  const say = (ms: number) => (props.lengths ? (ms === 0 ? "0" : duration(ms)) : tick(ms));
   const width = () => (props.domain[1] - props.domain[0]) / Math.max(1, props.slices ?? 1);
   // a slice's index for each moment (the last slice for the stretch's end)
   const places = computed(() => ticks().map((ms) => Math.min((props.slices ?? 1) - 1, Math.max(0, Math.floor((ms - props.domain[0]) / width() + 1e-9)))));

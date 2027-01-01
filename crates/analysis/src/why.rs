@@ -1255,6 +1255,23 @@ pub(crate) fn why(
         .collect();
     let premises = crate::premises::premises(records, rests, &folders, &tables, start);
     let came = crate::came::told(records, folders, start);
+    // (several programs': no one's time, nor what one made of what it read)
+    if crate::program::several(header, records).is_some() {
+        return Why {
+            kinds,
+            lines,
+            timeline,
+            data,
+            publishing,
+            history,
+            aftermath,
+            over,
+            came,
+            premises,
+            taken,
+            ..Default::default()
+        };
+    }
     Why {
         kinds,
         own,

@@ -86,7 +86,8 @@ macro_rules! parts {
             $requests,
             vec![$((0 $(+ $holds)?, Box::new(|| $name = Some($work)) as $crate::at_once::Part),)+],
         );
-        $(let $name = $name.expect("every part is done");)+
+        $(#[allow(unused_mut)]
+        let mut $name = $name.expect("every part is done");)+
     };
 }
 pub(crate) use parts;

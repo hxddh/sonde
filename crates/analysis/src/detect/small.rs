@@ -542,6 +542,21 @@ pub(super) fn reads(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
         })
         .map(|(i, _)| i as u32)
         .collect();
+    // (of a log, those of each sender that reads them as a batch does: one
+    // now and then is what somebody asked it for, and no pack's to answer)
+    if !any && super::when::of_a_log(records) {
+        let mut of: HashMap<Option<String>, (usize, i64, i64)> = HashMap::new();
+        let who = |i: &u32| sonde_proxy::callers::caller(&records[*i as usize]);
+        for i in &small {
+            let at = start_us(&records[*i as usize]);
+            let s = of.entry(who(i)).or_insert((0, at, at));
+            *s = (s.0 + 1, s.1.min(at), s.2.max(at));
+        }
+        small.retain(|i| {
+            let (n, from, to) = of[&who(i)];
+            n as f64 >= (to - from) as f64 / 1e6
+        });
+    }
     small.sort_unstable_by_key(|i| (place(i), *i));
     small.dedup_by(|a, b| place(a) == place(b));
     let small_bytes: u64 = small

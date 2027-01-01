@@ -4,7 +4,7 @@
 import { computed, signal, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Bar, Cell, Dot, Line, Plot, PlotAxis, Rule } from "nsh/base/plot";
-import { bytes, cost, count, decimal, duration, percent } from "../../format";
+import { bytes, cost, count, decimal, duration, moment, percent } from "../../format";
 import { t } from "../../i18n";
 import { say } from "../../phrases";
 import type { Critical, Retried, RunTimeline, Why } from "../../types";
@@ -169,7 +169,7 @@ export function RetryChains(props: { why: Why; currency: string; picked: Picked 
     if (!d) return null;
     const c = calls()[d.call];
     const g = r().groups[c.group];
-    return { title: c.name, lines: [t("retries.nth", { n: d.nth, of: c.attempts.length, status: d.status ?? "—" }), t("retries.after", { t: duration(d.x), at: duration(d.atMs) }), ...(g?.place ? [g.place] : [])] };
+    return { title: c.name, lines: [t("retries.nth", { n: d.nth, of: c.attempts.length, status: d.status ?? "—" }), t("retries.after", { t: duration(d.x), at: moment(d.atMs) }), ...(g?.place ? [g.place] : [])] };
   };
   const label = () => retriesSaid(r());
   const line = (g: Retried["groups"][number], i: number) => (

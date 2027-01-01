@@ -25,6 +25,23 @@ pub fn program_key(command: Option<&str>) -> Option<String> {
     short_name(c)
 }
 
+/// Whether a run is an import (a log's, a trace's), by its command.
+pub fn is_import(command: Option<&str>) -> bool {
+    command.is_some_and(|c| c.starts_with("imported from ") || c.starts_with(LOGS_OF))
+}
+
+/// How many sent an import's requests, when they are several (a log's roles,
+/// a trace's services): its span is no one program's time, so nothing is
+/// said to limit it, to be waited for or to be saved of it (56.0).
+pub fn several(header: &crate::run::RunHeader, records: &[reqlog::Record]) -> Option<usize> {
+    is_import(header.command.as_deref())
+        .then(|| {
+            let who = records.iter().filter_map(sonde_proxy::callers::caller);
+            who.collect::<std::collections::HashSet<_>>().len()
+        })
+        .filter(|n| *n > 1)
+}
+
 /// The command of a log source's imports, before its place: their runs make
 /// a history and `sonde check` holds them to a baseline like any program's.
 pub const LOGS_OF: &str = "logs of ";
@@ -1338,7 +1355,8 @@ pub struct Budget {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub known: Option<std::collections::BTreeMap<String, usize>>,
     /// The run's times are not meaningful (the built-in demo store's), or
-    /// its baseline's: no row holds its waiting, to a budget or to a
+    /// its baseline's (or an imported log's, to the second): no row holds
+    /// its waiting, to a budget or to a
     /// baseline ([`Budget::timed_by`]).
     #[serde(skip)]
     pub untimed: bool,
@@ -1359,7 +1377,9 @@ impl Budget {
         base: Option<&crate::run::RunHeader>,
     ) -> Self {
         self.demo_run = crate::summary::indicative(run);
-        self.untimed = self.demo_run || base.is_some_and(crate::summary::indicative);
+        // (a log timed to the second: `show` says its waiting is not known)
+        let unknown = |h: &crate::run::RunHeader| h.whole_seconds || crate::summary::indicative(h);
+        self.untimed = unknown(run) || base.is_some_and(unknown);
         self
     }
 }
@@ -1679,6 +1699,7 @@ pub fn near_line(near: &[Gated]) -> Option<String> {
 /// never known to `[check.findings]` by `check --init`, so the check
 /// fails until each is fixed.
 pub const CORRECTNESS: &[&str] = &[
+    "obs.failed",
     "obs.rmw",
     "obs.deletedfirst",
     "obs.earlymarker",

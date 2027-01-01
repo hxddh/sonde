@@ -732,7 +732,7 @@ export interface Limit {
   second?: string;
   /** With `unknown`, why it cannot be told; with `failed`, why every request failed (41.0), or `unheard`: an answer the
    * program did not get took most of it (47.0). */
-  why?: "untimed" | "nothing" | "unreachable" | "refused" | "keysRefused" | "noBucket" | "allFailed" | "unheard";
+  why?: "untimed" | "several" | "nothing" | "unreachable" | "refused" | "keysRefused" | "noBucket" | "allFailed" | "unheard";
   /** The run's time by what it went to, in ms: they add up to `wallMs`. */
   parts?: Parts;
   phrases: Phrase[];
@@ -847,6 +847,12 @@ export interface Profile {
   callersCut?: boolean;
   /** Whether the requests' times are known (a CloudTrail file has none); absent in older shares. */
   timed?: boolean;
+  /** An import's: when its axis begins (0 ms), by its log's clock (56.0). */
+  clockFrom?: string;
+  /** Its requests' times are to the second: how many were in flight at once is not known (56.0). */
+  wholeSeconds?: boolean;
+  /** The folders a log's findings say got slower, drawn: each one's median over the log, and the time it was slower for (56.0). */
+  slowed?: { kind: string; place: string; fromMs: number; toMs: number; still: boolean; points: { tMs: number; p50Ms: number; n: number }[] }[];
   cost: RunCost;
   prices: { per1000Writes: number; per1000Reads: number; currency: string; perGibOut?: number; egress?: boolean; perGibMonth?: number };
   prefixes: { prefix: string; /** Folders under it shown with it (absent: this folder alone). */ folders?: number; requests: number; reads: number; writes: number; errors: number; peakPerSecond: number; peakReads: number; peakWrites: number; cost?: number }[];
@@ -1103,6 +1109,8 @@ export interface RunChange {
   prefixes?: { prefix: string; requests: [number, number] }[];
   /** Where each run's time went, the earlier's first (37.0); absent when either's times are not known. */
   limit?: [Parts, Parts];
+  /** Of two imports: who sent more, fewer, slower or failing requests to a folder, what matters most first (56.0). */
+  senders?: { who: string; what: "stopped" | "started" | "failing" | "recovered" | "slower" | "faster" | "more" | "fewer"; text: string; phrases: Phrase[] }[];
 }
 
 /** Requests not sent and time not waited. */

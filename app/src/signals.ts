@@ -3,7 +3,7 @@
 // its line over the run, one line of detail), in words. Rust counts them
 // (crates/analysis/src/signals.rs).
 
-import { bytes, count, duration, factor, percent, rate, transfer } from "./format";
+import { bytes, count, duration, moment, factor, percent, rate, transfer } from "./format";
 import { type Key, t } from "./i18n";
 import { causeSaid } from "./phrases";
 import type { RecordSummary, RunView, Signals } from "./types";
@@ -158,7 +158,7 @@ export function signalTiles(s: Signals, /** lookups that found nothing (not fail
       label: t("signal.inFlight"),
       value: s.inFlight.value == null ? none : count(s.inFlight.peak),
       // when the most were, then how many on average and on how many connections ("at +12 ms · mean 1.4 · 12 connections for 172 requests")
-      detail: s.inFlight.value == null ? "" : [some ? t("signal.ofRequests", { n: s.rate.requests }) : t("signal.peakAt", { t: duration(s.inFlight.peakAtMs) }), concurrencySaid(s, meanInFlight)].filter(Boolean).join(" · "),
+      detail: s.inFlight.value == null ? "" : [some ? t("signal.ofRequests", { n: s.rate.requests }) : t("signal.peakAt", { t: moment(s.inFlight.peakAtMs) }), concurrencySaid(s, meanInFlight)].filter(Boolean).join(" · "),
       tone: s.inFlight.value == null ? "quiet" : "plain",
       series: over(s.inFlight.series),
       kind: "steps",

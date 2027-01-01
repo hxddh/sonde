@@ -254,6 +254,7 @@ pub(super) async fn import_logs(
     }
     // uploads the imports before left open are read with this one's; the
     // ones still open wait for the next
+    let own = records.iter().map(|r| r.time).min();
     if !records.is_empty() {
         records.splice(0..0, std::mem::take(&mut mark.pending));
         mark.pending = hold_unfinished(&mut records);
@@ -285,6 +286,7 @@ pub(super) async fn import_logs(
     // (a file of one request is not spread, and reads whole all the same)
     header.whole_seconds =
         whole_seconds || records.iter().all(|r| r.time.timestamp_subsec_nanos() == 0);
+    header.logged_from = own.filter(|t| records.first().is_some_and(|r| r.time < *t));
     let path = sonde_analysis::run::fresh_path(
         &dir,
         &format!(

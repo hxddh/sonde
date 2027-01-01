@@ -50,6 +50,9 @@ pub(super) fn hot(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) {
     // alone, each stretch's answered by what its first said (a HEAD paired
     // with the GET after it is `obs.headget`'s)
     let mut hot: Vec<(String, Vec<u64>, Vec<u64>, Vec<u64>, bool)> = Vec::new();
+    // what each process sent, in time, once one is asked of
+    let sent: OnceLock<HashMap<Sender, Vec<i64>>> = OnceLock::new();
+    let sent = || sent.get_or_init(|| sent_by(records));
     for group in reads.chunk_by(|a, b| place(a) == place(b)) {
         if group.len() < ctx.at(10, 2) {
             continue;
@@ -66,11 +69,19 @@ pub(super) fn hot(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) {
             })
             .filter(|s| s.len() >= 2)
             .collect();
+        // (each process keeps a copy of its own, and looks again for a
+        // change: a poll, whose answer the same is what it asks)
+        let stretches: Vec<Vec<u64>> = match any {
+            true => stretches,
+            false => (stretches.into_iter())
+                .flat_map(|s| by_sender(ctx, s))
+                .filter(|s| s.len() < 3 || !polls(ctx, s, &sent))
+                .collect(),
+        };
         let n: usize = stretches.iter().map(Vec::len).sum();
-        // a cache reads each stretch once
-        let again: Vec<u64> = stretches
-            .iter()
-            .flat_map(|s| s[1..].iter().copied())
+        // a cache reads each stretch once, or once a minute ([`aged`])
+        let again: Vec<u64> = (stretches.iter())
+            .flat_map(|s| kept_from(ctx, s).1)
             .collect();
         let enough = if any {
             !again.is_empty()
@@ -81,9 +92,8 @@ pub(super) fn hot(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) {
             let (Some(b), Some(k)) = place(&group[0]).0 else {
                 continue;
             };
-            let firsts: Vec<u64> = stretches
-                .iter()
-                .filter_map(|s| s.first().copied())
+            let firsts: Vec<u64> = (stretches.iter())
+                .flat_map(|s| kept_from(ctx, s).0)
                 .collect();
             hot.push((format!("{b}/{k}"), stretches.concat(), again, firsts, heads));
         }
@@ -113,7 +123,8 @@ pub(super) fn hot(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) {
         };
         let (ids, again, firsts) = (part(|h| &h.1), part(|h| &h.2), part(|h| &h.3));
         let n = ids.len();
-        out.push(
+        let told = told_apart(ctx, &ids, &firsts);
+        out.push(told_of(
             info(
                 p(
                     "obs.hot.many",
@@ -129,7 +140,8 @@ pub(super) fn hot(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) {
             .weigh(n, again.len(), total)
             .saving_of(again)
             .keeping(firsts),
-        );
+            told,
+        ));
         joined.extend(of);
     }
     // (at any threshold each key is one too: what a finding of one key
@@ -177,13 +189,176 @@ pub(super) fn hot(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) {
                 ],
             )
         };
-        out.push(
+        let told = match heads {
+            true => Vec::new(),
+            false => told_apart(ctx, &ids, &firsts),
+        };
+        let since = since_when(ctx, &ids);
+        let mut o = told_of(
             info(said, ctx.of_records(&mut ids.into_iter()))
                 .weigh(n, again.len(), total)
                 .saving_of(again)
                 .keeping(firsts),
+            told,
         );
+        super::when::say_began(&mut o, since);
+        out.push(o);
     }
+}
+
+/// How long a copy is kept that a program lives longer than: read again
+/// once a minute, a change is seen within one.
+const AGE_US: i64 = 60_000_000;
+/// The least wait between two looks of a poll, and of one told by its
+/// steady pace alone.
+const POLL_US: i64 = 200_000;
+const PACE_US: i64 = 1_000_000;
+
+/// What holds a copy of its own: a process, or a log's session.
+type Sender<'a> = (Option<u32>, Option<&'a str>);
+
+fn sender(r: &Record) -> Sender<'_> {
+    (sonde_proxy::callers::pid(r), r.requester())
+}
+
+fn sent_by(records: &[Record]) -> HashMap<Sender<'_>, Vec<i64>> {
+    let mut of: HashMap<Sender, Vec<i64>> = HashMap::new();
+    for r in records {
+        of.entry(sender(r))
+            .or_default()
+            .push(crate::profile::start_us(r));
+    }
+    of.values_mut().for_each(|v| v.sort_unstable());
+    of
+}
+
+/// A stretch's reads, each process's on their own, in time.
+fn by_sender(ctx: &Ctx, ids: Vec<u64>) -> Vec<Vec<u64>> {
+    let mut of: std::collections::BTreeMap<Sender, Vec<u64>> = Default::default();
+    for id in ids {
+        if let Some(r) = ctx.by_id.get(&id) {
+            of.entry(sender(r)).or_default().push(id);
+        }
+    }
+    of.into_values().collect()
+}
+
+fn starts(ctx: &Ctx, ids: &[u64]) -> Vec<i64> {
+    (ids.iter())
+        .filter_map(|id| ctx.by_id.get(id))
+        .map(crate::profile::start_us)
+        .collect()
+}
+
+/// Whether one process's reads of a key are a poll (56.0): it waits
+/// between them, and sends nothing else in most of its waits, or waits the
+/// same each time. Read once and kept, it would see no change.
+fn polls<'a, 'b>(
+    ctx: &Ctx<'a>,
+    ids: &[u64],
+    sent: &dyn Fn() -> &'b HashMap<Sender<'a>, Vec<i64>>,
+) -> bool {
+    let at = starts(ctx, ids);
+    let mut waits: Vec<i64> = at.windows(2).map(|w| w[1] - w[0]).collect();
+    let pairs: Vec<(i64, i64)> = at.windows(2).map(|w| (w[0], w[1])).collect();
+    waits.sort_unstable();
+    let Some(half) = waits
+        .get(waits.len() / 2)
+        .copied()
+        .filter(|w| *w >= POLL_US)
+    else {
+        return false;
+    };
+    let steady = waits
+        .iter()
+        .filter(|w| (*w - half).abs() * 5 <= half)
+        .count();
+    if half >= PACE_US && steady * 10 >= waits.len() * 7 {
+        return true;
+    }
+    // (of a log's session, what it did between is not all known: a web
+    // server's reads, one a page view)
+    if super::when::of_a_log(ctx.records) {
+        return false;
+    }
+    let Some(all) = ids
+        .first()
+        .and_then(|id| ctx.by_id.get(id))
+        .and_then(|r| sent().get(&sender(r)))
+    else {
+        return false;
+    };
+    let idle = (pairs.iter())
+        .filter(|(a, b)| all.partition_point(|t| t < b) <= all.partition_point(|t| t <= a))
+        .count();
+    idle * 10 >= pairs.len() * 6
+}
+
+/// Of one process's reads of a key, in time: those a cache sends, and those
+/// it saves. Over more than a minute, one a minute is sent.
+fn kept_from(ctx: &Ctx, ids: &[u64]) -> (Vec<u64>, Vec<u64>) {
+    if ctx.any {
+        let (a, b) = ids.split_at(ids.len().min(1));
+        return (a.to_vec(), b.to_vec());
+    }
+    let (mut sends, mut saves) = (Vec::new(), Vec::new());
+    let mut last = None;
+    for (id, at) in ids.iter().zip(starts(ctx, ids)) {
+        match last {
+            Some(t) if at - t < AGE_US => saves.push(*id),
+            _ => {
+                last = Some(at);
+                sends.push(*id);
+            }
+        }
+    }
+    (sends, saves)
+}
+
+/// What is said past the count: by how many processes, and that a copy is
+/// kept for a minute, where the reads go on for longer.
+fn told_apart(ctx: &Ctx, ids: &[u64], firsts: &[u64]) -> Vec<Phrase> {
+    let reads = || ids.iter().filter_map(|id| ctx.by_id.get(id));
+    let senders: HashSet<Sender> = reads().map(sender).collect();
+    let mut out = Vec::new();
+    if senders.len() > 1 {
+        let n = senders.len().to_string();
+        out.push(p("obs.hot.apart", &[("senders", n)]));
+    }
+    let at = starts(ctx, ids);
+    let long = at.iter().max().zip(at.iter().min());
+    let keys: HashSet<_> = reads()
+        .map(|r| (r.bucket.as_deref(), r.key.as_deref()))
+        .collect();
+    if long.is_some_and(|(a, b)| a - b >= AGE_US) && firsts.len() > keys.len() * senders.len() {
+        out.push(p("obs.hot.aged", &[]));
+    }
+    out
+}
+
+fn told_of(mut o: Observation, told: Vec<Phrase>) -> Observation {
+    if !told.is_empty() {
+        o.phrases.extend(told);
+        o.text = crate::phrase::en(&o.phrases);
+    }
+    o
+}
+
+/// From when a log's key was read as often ([`super::when::began`]), against
+/// all that its senders sent.
+fn since_when(ctx: &Ctx, ids: &[u64]) -> Option<(i64, f64)> {
+    use sonde_proxy::callers::role_of;
+    if ctx.any || !super::when::of_a_log(ctx.records) {
+        return None;
+    }
+    let roles: HashSet<&str> = (ids.iter())
+        .filter_map(|id| ctx.by_id.get(id)?.requester().map(role_of))
+        .collect();
+    let all: Vec<i64> = (ctx.records.iter())
+        .filter(|r| r.requester().is_some_and(|w| roles.contains(role_of(w))))
+        .map(crate::profile::start_us)
+        .collect();
+    super::when::began(&starts(ctx, ids), &all)
 }
 
 /// The reads a write on a condition (`If-Match`) goes by, by id: asked for

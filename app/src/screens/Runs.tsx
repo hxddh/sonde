@@ -12,7 +12,7 @@
 import { batch, cleanup, computed, effect, type JSX, keymap, platform, resource, Scroll, signal, Text, untracked, View, type ViewRef } from "nsh";
 import { ResizablePanel, ResizablePanelGroup, type DataTableRef } from "nsh/base";
 import { isAvailable, type MenuItem, Window } from "nsh/desktop";
-import { count, duration } from "../format";
+import { count, duration, moment } from "../format";
 import { t } from "../i18n";
 import { analysis } from "../analysis";
 import { pagedOperations } from "../paged";
@@ -33,7 +33,7 @@ import { Diagnoses, Elsewhere, diagnosesOf, findingMarks, FixDetail, headOf, ope
 import { AskAgent, reviewsKept } from "../ui/askagent";
 import { ReviewLine } from "../ui/review";
 import { episodeTitle } from "../phrases";
-import { heldByCheck, programOf, ranCommand } from "../ui/runview";
+import { heldByCheck, programOf, ranCommand, unjudgedSaid } from "../ui/runview";
 import { HistoryPane, scenarioLabel } from "../ui/history";
 import { TrialDialog, trialsKept } from "../ui/trial";
 import { ConfirmRunDialog } from "../ui/external";
@@ -663,7 +663,7 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
             <If when={!live() && !v().trial}>
               {/* no finding is no word on what the data means: who can tell, beside it */}
               <If when={!v().review && v().operationsTotal > 0 && !diagnosesOf(v()).length}>
-                <Text class={TEXT.note} testID="unjudged">{t("review.unjudged")}</Text>
+                <Text class={TEXT.note} testID="unjudged">{unjudgedSaid(v())}</Text>
               </If>
               <AskAgent path={props.path} again={!!v().review} onKept={() => reviewOpen.set(true)} />
             </If>
@@ -744,7 +744,7 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
     const n = source.total();
     // what narrows them first, then how many of how many
     const of = t("runs.filtered", { n: count(n), of: count(v.operationsTotal) });
-    return [...by, failedIn() ? t("runs.failedOnly") : null, w ? `+${duration(w[0])} – +${duration(w[1])}` : null, of].filter(Boolean).join(" · ");
+    return [...by, failedIn() ? t("runs.failedOnly") : null, w ? `${moment(w[0])} – ${moment(w[1])}` : null, of].filter(Boolean).join(" · ");
   };
   /** Lets go of everything that narrows the operations: the chip's ✕, Escape, the palette. */
   const clearFilter = () => batch(() => (filter.set(null), stretch.set(null), kind.set(null), failedIn.set(null), status.set(null), latency.set(null), prefix.set(null), caller.set(null)));
@@ -881,7 +881,7 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
   // on the Time pane, the same stretch of time as its one chip: every chart follows it, a press lets it go
   const timeChip = () => (
     <If when={window()}>
-      {(w) => <Button small variant="outline" icon="x" label={`+${duration(w()[0])} – +${duration(w()[1])}`} tip={t("timeline.unzoom")} onPress={() => stretch.set(null)} testID="clear-filter" />}
+      {(w) => <Button small variant="outline" icon="x" label={`${moment(w()[0])} – ${moment(w()[1])}`} tip={t("timeline.unzoom")} onPress={() => stretch.set(null)} testID="clear-filter" />}
     </If>
   );
   const tabs = () => <Segmented testID="run-pane-mode" value={pane()} items={panes()} onChange={(p) => pane.set(p as Pane)} />;

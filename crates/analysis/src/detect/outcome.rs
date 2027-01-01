@@ -130,6 +130,9 @@ pub(super) fn read_again(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) 
 pub(super) fn unused_names(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) {
     /// The names given, for each asked for.
     const EACH: u64 = 50;
+    if super::when::of_a_log(ctx.records) {
+        return unused_in_a_log(ctx, EACH, out);
+    }
     let Some(t) = crate::taken::taken(ctx.records, ctx.batches()) else {
         return;
     };
@@ -169,6 +172,72 @@ pub(super) fn unused_names(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observa
                 ctx.of_records(&mut ids.iter().copied()),
             )
             .weigh(ids.len(), again.len(), ctx.total)
+            .saving_of(again),
+        );
+    }
+}
+
+/// [`unused_names`] of a log (56.0), which does not say what a listing
+/// named: a page that another was asked for after was full, so a thousand
+/// names at the least (or as many as it asked for); against the objects the
+/// same sender asked for under the folder.
+fn unused_in_a_log(ctx: &Ctx, each: u64, out: &mut Vec<Observation>) {
+    #[derive(Default)]
+    struct Of {
+        ids: Vec<u64>,
+        names: u64,
+    }
+    let who = |r: &Record| sonde_proxy::callers::caller(r);
+    let mut lists: std::collections::BTreeMap<(&str, &str, Option<String>), Of> =
+        Default::default();
+    for r in ctx
+        .records
+        .iter()
+        .filter(|r| reqlog::is_listing(&r.kind) && !r.is_error())
+    {
+        let (b, prefix) = (
+            r.bucket.as_deref().unwrap_or(""),
+            query(r, "prefix").unwrap_or(""),
+        );
+        let of = lists.entry((b, prefix, who(r))).or_default();
+        of.ids.push(r.id);
+        if later_page(r) {
+            let asked = query(r, "max-keys").and_then(|n| n.parse().ok());
+            of.names += asked.unwrap_or(1000u64).min(1000);
+        }
+    }
+    lists.retain(|_, of| of.ids.len() >= ctx.at(100, 10) && of.names >= 100_000);
+    for ((b, prefix, by), of) in lists.into_iter().take(ctx.most()) {
+        let asked: HashSet<&str> = (ctx.records.iter())
+            .filter(|r| matches!(r.kind.as_str(), "GetObject" | "HeadObject"))
+            .filter(|r| r.bucket.as_deref() == Some(b) && who(r) == by)
+            .filter_map(|r| r.key.as_deref().filter(|k| k.starts_with(prefix)))
+            .collect();
+        if of.names < asked.len().max(1) as u64 * each {
+            continue;
+        }
+        let again: Vec<u64> = of.ids.iter().copied().skip(1).collect();
+        out.push(
+            warn(
+                p(
+                    "obs.unusednames.log",
+                    &[
+                        ("prefix", format!("{b}/{prefix}")),
+                        ("n", sonde_fmt::count(of.ids.len() as u64)),
+                        ("names", sonde_fmt::count(of.names)),
+                        ("asked", sonde_fmt::count(asked.len() as u64)),
+                        (
+                            "who",
+                            by.as_deref()
+                                .map(sonde_proxy::callers::named)
+                                .unwrap_or_default()
+                                .to_string(),
+                        ),
+                    ],
+                ),
+                ctx.of_records(&mut of.ids.iter().copied()),
+            )
+            .weigh(of.ids.len(), again.len(), ctx.total)
             .saving_of(again),
         );
     }

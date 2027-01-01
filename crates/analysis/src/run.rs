@@ -66,6 +66,11 @@ pub struct RunHeader {
     /// once, which waited for which) is not said of such a run.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub whole_seconds: bool,
+    /// When a log import's own requests begin, where it holds earlier ones
+    /// too (an upload the import before left open, 56.0): what it spans,
+    /// and a month of it, is counted from here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logged_from: Option<chrono::DateTime<chrono::Utc>>,
     /// How a store named for the run alone (`--url`) was reached:
     /// path-style, and the file of its own authorities (the file's path,
     /// never what is in it). Recording the program again needs them said
@@ -269,6 +274,7 @@ impl RunHeader {
             scenario: None,
             trial_of: None,
             whole_seconds: false,
+            logged_from: None,
             latency_ms: None,
             path_style: false,
             ca_file: None,
