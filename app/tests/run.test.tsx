@@ -860,7 +860,7 @@ test("56: two days of a log: its own clock, the folder that slowed and from when
   await app.waitFor("id:time-pane", { timeout: slow(10000) });
   // the chart answers with the folder, not with every request's median; no moment is said from the run's start
   await scrollTo(app, "id:time-pane", "text:/^Yes, in one folder: GetObject shop\\/prices\\/ from 05:\\d\\d UTC, and still at the end/", 300);
-  expect(app.texts().some((t) => /^\+\d/.test(t))).toBe(false);
+  expect(app.texts().some((t) => /^\+\d[\d.,]*\s(ms|s|min|h)\b/.test(t))).toBe(false);
   // one or two requests a minute, said so: never "0.0/s"
   expect(app.texts().some((t) => /: \d+(\.\d)?\/min$/.test(t))).toBe(true);
   expect(app.texts().some((t) => /\b0\.0\/s/.test(t))).toBe(false);

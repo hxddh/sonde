@@ -30,6 +30,9 @@ What failed, and what changed, is said: by whom, where, and since when.
 - Of an imported log: an upload carried over from the log before no longer stretches its span and halves its cost a month; `check` holds no waiting that `show`
   says is unknown; a role's sessions are one caller, by its name.
 - In the app, a log source's imports have their History, where two days are compared; a rate under one a second is said a minute or an hour, not `0.0/s`.
+- The built-in store writes the day of `Last-Modified` in two digits, as HTTP asks: on the first nine days of a month the AWS SDK for Rust refused its answers, so Daft and Icechunk failed on it.
+- A table's superseded log files (SlateDB's manifests) are no longer said to have been missed (`obs.neverread`).
+- The chart of body sizes no longer writes its counts and sizes over each other, and a table of figures on a shared page no longer cuts them (`141 …`).
 - A log no longer advises packing small objects that are read one at a time, as they are asked for.
 
 ### 中文
@@ -48,6 +51,9 @@ What failed, and what changed, is said: by whom, where, and since when.
 - 变更：检查 sonde 所用的 Go、Java、JavaScript 版 AWS SDK，以及 boto3、numpy 更新到新版本。
 - 修复导入日志的数字：上一份日志带过来的上传不再拉长时间跨度、把每月费用算成一半；`show` 说不知道的等待时间，`check` 不再拿来判断；同一角色的多个会话算作一个调用方，并显示角色名。
 - 修复：应用里，同一日志来源的多次导入有了「历史」页，可以比较两天；每秒不到一次的速率按每分钟或每小时显示，不再是 `0.0/秒`。
+- 修复：内置存储的 `Last-Modified` 日期改为 HTTP 要求的两位数。此前每月 1–9 日，AWS SDK for Rust 会拒收它的应答，Daft 和 Icechunk 因此失败。
+- 修复：表自己的日志文件被新版本取代后没人读（如 SlateDB 的清单），不再说成漏读（`obs.neverread`）。
+- 修复：正文大小图的数字和刻度不再重叠；分享页表格里的数字不再被截断（`141 …`）。
 - 修复：日志里按需逐个读取的小对象，不再建议合并。
 
 ## [55.0.0] - 2026-12-31

@@ -664,8 +664,8 @@ export const decades = (lo: number, hi: number) => {
  * the baseline for its label to stand on (Native Shell draws no bar, and no label, for a row of no value). */
 export const ZERO_SLIVER = 0.006;
 /** The room a bucket's words take under a chart of buckets (a size, "512 KiB"): where the buckets are narrower, every
- * other one is named, or every third… so no two names run together. */
-export const BUCKET_ROOM = 64;
+ * other one is named, or every third… so no two names run together (the last, at the edge, is moved in by part of its width). */
+export const BUCKET_ROOM = 72;
 /** The buckets a bottom axis names, of `n` across `width`: every one where there is room, else every `k`-th. */
 export const bucketTicks = (n: number, width: number): number[] => {
   const every = width > 0 ? Math.max(1, Math.ceil((n * BUCKET_ROOM) / width)) : n > 12 ? 2 : 1;

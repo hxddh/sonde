@@ -1712,6 +1712,11 @@ export function sortRows<T>(rows: readonly T[], sort: DataTableSort | null, valu
 /** What a fitted column adds to its widest text: its cell's inset either side (TABLE's `px-2`); a cell drawn its own
  * way (a dot before a status), as much again. */
 export const FIT_PADDING = 16;
+/** A figure's character at a table's size, at the most. */
+const FIGURE_CHAR = 8;
+/** The least a column of figures is, by its longest: in a browser the column can be measured before the page's own face
+ * is there, in a narrower one ("141 …" for 141 ms). */
+export const figuresLeast = (rows: string[][], c: number): number => Math.max(0, ...rows.map((r) => (r[c] ?? "").length)) * FIGURE_CHAR + FIT_PADDING;
 
 /** Rows of text as a table: Native Shell's DataTable (virtual, so every row,
  * sortable by a press on a title: by number where a cell reads as one), each
@@ -1744,7 +1749,7 @@ export function SimpleTable(props: { columns: string[]; rows: string[][]; mono?:
   });
   const columns = () => {
     // the one that fills claims its least beside the ranked ones; a column not yet measured, a title's least
-    const own = props.columns.map((_, c) => (c === props.fill ? COLUMN.keyLeast : fitted()[c] || COLUMN.titleLeast));
+    const own = props.columns.map((_, c) => (c === props.fill ? COLUMN.keyLeast : Math.max(fitted()[c] || COLUMN.titleLeast, props.end?.includes(c) && (props.rows[0]?.[c] ?? "").length < 12 ? figuresLeast(props.rows, c) : 0)));
     // the ranked columns that fit beside the rest, the one that fills keeping its least (all of them until measured:
     // a column is measured where it shows)
     const from = props.ranked === undefined || !fitted().length ? props.columns.length : props.ranked;

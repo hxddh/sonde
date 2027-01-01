@@ -2654,6 +2654,7 @@
  "data.to": "写入到",
  "data.line": "代码行",
  "data.program": "程序",
+ "data.callers": "调用方",
  "data.kept": "由只读不写的代码行读取",
  "data.made": "由只写不读的代码行写入",
  "data.otherLines": "其他代码行",

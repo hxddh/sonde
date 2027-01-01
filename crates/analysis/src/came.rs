@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use reqlog::{Deleted, Record};
 use serde::Serialize;
+use sonde_proxy::part::part_of;
 
 use crate::episode::folder_of;
 use crate::episode::query;
@@ -419,6 +420,11 @@ fn fates<'r>(
                 let (None, Some(shown), true) = (o.asked, o.shown, o.size > 0) else {
                     return false;
                 };
+                // (a table's own log: its reader takes the newest of it, and
+                // what that replaced is for no one to read)
+                if part_of(&names[*i]).is_some_and(|p| !p.is_guess()) {
+                    return false;
+                }
                 let next = later.partition_point(|(t, _)| *t < shown);
                 later.get(next).is_some_and(|(_, came)| *came >= o.at)
             })

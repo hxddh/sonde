@@ -503,6 +503,9 @@ export function sizesLegend(s: Signals): LegendItem[] {
   return [...(any(s.sizes.request) ? [{ label: t("sizes.sent"), swatch: "bg-chart-1" }] : []), ...(any(s.sizes.response) ? [{ label: t("sizes.received"), swatch: "bg-chart-4" }] : [])];
 }
 
+/** The width of a digit of a bar's count. */
+const DIGIT = 7;
+
 /** How large the bodies were: requests sent and answers received, a pair of
  * bars per size (each twice the one before), by how many. */
 export function Sizes(props: { signals: Signals }) {
@@ -524,7 +527,11 @@ export function Sizes(props: { signals: Signals }) {
   const width = signal(0);
   const ticks = () => bucketTicks(rows().length, width());
   // how many, at each bar's end (so the scale writes zero alone): "0" beside a bar that has a count, none where neither has
-  const n = (r: { up: number; down: number }, v: number) => (v > 0 || r.up + r.down > 0 ? count(v) : "");
+  // (where a pair's two counts have no room side by side, the larger's alone: the tooltip has both)
+  const n = (r: { up: number; down: number }, v: number) => {
+    const both = (count(r.up).length + count(r.down).length + 1) * DIGIT <= (width() || Infinity) / rows().length;
+    return v === 0 && (r.up + r.down === 0 || !both) ? "" : both || v === Math.max(r.up, r.down) ? count(v) : "";
+  };
   // a bar of none beside one with a count is drawn as a sliver on the baseline, so its "0" has a bar to stand on
   // (a bar of no value is not drawn, and its label with it)
   const top = () => Math.max(1, ...rows().map((r) => Math.max(r.up, r.down)));
